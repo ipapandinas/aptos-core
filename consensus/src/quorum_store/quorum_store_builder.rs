@@ -8,7 +8,7 @@ use crate::{
     network::{IncomingBatchRetrievalRequest, NetworkSender},
     network_interface::ConsensusMsg,
     payload_manager::{
-        DirectMempoolPayloadManager, QuorumStoreCommitNotifier, QuorumStorePayloadManager,
+        DirectMempoolPayloadManager, QuorumStorePayloadManager,
         TPayloadManager,
     },
     quorum_store::{
@@ -444,8 +444,6 @@ impl InnerBuilder {
         (
             Arc::from(QuorumStorePayloadManager::new(
                 batch_reader,
-                // TODO: remove after splitting out clean requests
-                Box::new(QuorumStoreCommitNotifier::new(self.coordinator_tx.clone())),
                 self.verifier.get_ordered_account_addresses(),
                 self.verifier.address_to_validator_index().clone(),
                 self.config.enable_payload_v2,

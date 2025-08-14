@@ -14,10 +14,6 @@ use crate::{
     persistent_liveness_storage::{
         PersistentLivenessStorage, RecoveryData, RootInfo, RootMetadata,
     },
-    pipeline::{
-        execution_client::TExecutionClient,
-        pipeline_builder::{PipelineBuilder, PreCommitStatus},
-    },
     util::time_service::TimeService,
 };
 use anyhow::{bail, ensure, format_err, Context};
@@ -36,9 +32,7 @@ use aptos_crypto::{hash::ACCUMULATOR_PLACEHOLDER_HASH, HashValue};
 use aptos_executor_types::state_compute_result::StateComputeResult;
 use aptos_infallible::{Mutex, RwLock};
 use aptos_logger::prelude::*;
-use aptos_types::{
-    ledger_info::LedgerInfoWithSignatures, proof::accumulator::InMemoryTransactionAccumulator,
-};
+use aptos_types::proof::accumulator::InMemoryTransactionAccumulator;
 use futures::executor::block_on;
 #[cfg(any(test, feature = "fuzzing"))]
 use std::collections::VecDeque;
@@ -47,6 +41,7 @@ use std::sync::atomic::AtomicBool;
 #[cfg(any(test, feature = "fuzzing"))]
 use std::sync::atomic::Ordering;
 use std::{sync::Arc, time::Duration};
+use crate::execution_client::TExecutionClient;
 
 #[path = "sync_manager.rs"]
 pub mod sync_manager;
@@ -96,8 +91,6 @@ pub struct BlockStore {
     /// Window Size for Execution Pool
     window_size: Option<u64>,
     pending_blocks: Arc<Mutex<PendingBlocks>>,
-    pipeline_builder: Option<PipelineBuilder>,
-    pre_commit_status: Option<Arc<Mutex<PreCommitStatus>>>,
 }
 
 impl BlockStore {
@@ -112,7 +105,6 @@ impl BlockStore {
         order_vote_enabled: bool,
         window_size: Option<u64>,
         pending_blocks: Arc<Mutex<PendingBlocks>>,
-        pipeline_builder: Option<PipelineBuilder>,
     ) -> Self {
         let highest_2chain_tc = initial_data.highest_2chain_timeout_certificate();
         let (root, root_metadata, blocks, quorum_certs) = initial_data.take();
@@ -131,7 +123,6 @@ impl BlockStore {
             order_vote_enabled,
             window_size,
             pending_blocks,
-            pipeline_builder,
             None,
         ));
         block_on(block_store.try_send_for_execution());
@@ -173,7 +164,6 @@ impl BlockStore {
         order_vote_enabled: bool,
         window_size: Option<u64>,
         pending_blocks: Arc<Mutex<PendingBlocks>>,
-        pipeline_builder: Option<PipelineBuilder>,
         tree_to_replace: Option<Arc<RwLock<BlockTree>>>,
     ) -> Self {
         let (commit_root_block, window_root_block, root_qc, root_ordered_cert, root_commit_cert) = (
@@ -232,18 +222,6 @@ impl BlockStore {
             },
         };
 
-        let pre_commit_status = if let Some(pipeline_builder) = &pipeline_builder {
-            let pipeline_fut =
-                pipeline_builder.build_root(result, root_commit_cert.ledger_info().clone());
-            window_root.set_pipeline_futs(pipeline_fut);
-
-            let status = pipeline_builder.pre_commit_status();
-            status.lock().update_round(root_block_round);
-            Some(status)
-        } else {
-            None
-        };
-
         let tree = BlockTree::new(
             root_block_id,
             window_root,
@@ -271,9 +249,7 @@ impl BlockStore {
             back_pressure_for_test: AtomicBool::new(false),
             order_vote_enabled,
             pending_blocks,
-            pipeline_builder,
             window_size,
-            pre_commit_status,
         };
 
         for block in blocks {
@@ -383,7 +359,6 @@ impl BlockStore {
             self.order_vote_enabled,
             self.window_size,
             self.pending_blocks.clone(),
-            self.pipeline_builder.clone(),
             Some(self.inner.clone()),
         )
         .await;
@@ -454,42 +429,6 @@ impl BlockStore {
                     .author()
                     .expect("Payload block must have author"),
                 pipelined_block.timestamp_usecs(),
-            );
-        }
-
-        // build pipeline
-        if let Some(pipeline_builder) = &self.pipeline_builder {
-            let parent_block = self
-                .get_block(pipelined_block.parent_id())
-                .ok_or_else(|| anyhow::anyhow!("Parent block not found"))?;
-
-            // need weak pointer to break the cycle between block tree -> pipeline block -> callback
-            let block_tree = Arc::downgrade(&self.inner);
-            let storage = self.storage.clone();
-            let id = pipelined_block.id();
-            let round = pipelined_block.round();
-            let window_size = self.window_size;
-            let callback = Box::new(
-                move |finality_proof: WrappedLedgerInfo,
-                      commit_decision: LedgerInfoWithSignatures| {
-                    if let Some(tree) = block_tree.upgrade() {
-                        tree.write().commit_callback(
-                            storage,
-                            id,
-                            round,
-                            finality_proof,
-                            commit_decision,
-                            window_size,
-                        );
-                    }
-                },
-            );
-            pipeline_builder.build(
-                &pipelined_block,
-                parent_block.pipeline_futs().ok_or_else(|| {
-                    anyhow::anyhow!("Parent future doesn't exist, potentially epoch ended")
-                })?,
-                callback,
             );
         }
 
@@ -605,10 +544,6 @@ impl BlockStore {
 
     pub fn get_block_for_round(&self, round: Round) -> Option<Arc<PipelinedBlock>> {
         self.inner.read().get_block_for_round(round)
-    }
-
-    pub fn pre_commit_status(&self) -> Option<Arc<Mutex<PreCommitStatus>>> {
-        self.pre_commit_status.clone()
     }
 }
 
@@ -840,9 +775,6 @@ impl BlockStore {
         // synchronously update both root_id and commit_root_id
         let mut wlock = self.inner.write();
         wlock.update_ordered_root(next_root_id);
-        wlock.update_commit_root(next_root_id);
-        wlock.update_window_root(next_root_id);
-        wlock.process_pruned_blocks(id_to_remove.clone());
         id_to_remove
     }
 
@@ -850,26 +782,6 @@ impl BlockStore {
     /// User can provide a `window_size` to override the `BlockStore::window_size`
     pub(crate) fn window_root(&self) -> Arc<PipelinedBlock> {
         self.inner.read().window_root()
-    }
-
-    /// Helper function for testing `find_window_root`.
-    /// User can provide a `window_size` to override the `BlockStore::window_size`
-    pub(crate) fn find_window_root(&self, block_id: HashValue, window_size: Option<u64>) {
-        self.inner
-            .read()
-            .find_window_root(block_id, window_size.or(self.window_size));
-    }
-
-    /// Helper function for testing get_ordered_block_window.
-    /// User can provide a `window_size` to override the `BlockStore::window_size`
-    pub(crate) fn get_ordered_block_window(
-        &self,
-        block: &Block,
-        window_size: Option<u64>,
-    ) -> anyhow::Result<OrderedBlockWindow> {
-        self.inner
-            .read()
-            .get_ordered_block_window(block, window_size.or(self.window_size))
     }
 
     /// Retrieves the state of the `commit_root` and `window_root`
@@ -885,24 +797,5 @@ impl BlockStore {
             block_store_inner_guard.find_window_root(block.id(), window_size.or(self.window_size));
 
         (commit_root, Some(window_root))
-    }
-
-    /// Helper function for testing commit_callback
-    /// User can provide a `window_size` to override the `BlockStore::window_size`
-    pub(crate) fn commit_callback(
-        &self,
-        block_id: HashValue,
-        block_round: Round,
-        commit_proof: WrappedLedgerInfo,
-        window_size: Option<u64>,
-    ) {
-        self.inner.write().commit_callback(
-            self.storage.clone(),
-            block_id,
-            block_round,
-            commit_proof.clone(),
-            commit_proof.ledger_info().clone(),
-            window_size.or(self.window_size),
-        )
     }
 }

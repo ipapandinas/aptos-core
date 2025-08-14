@@ -122,7 +122,7 @@ pub struct BatchStore {
     batch_quota: usize,
     validator_signer: ValidatorSigner,
     persist_subscribers: DashMap<HashValue, Vec<oneshot::Sender<PersistedValue>>>,
-    expiration_buffer_usecs: u64,
+    _expiration_buffer_usecs: u64,
 }
 
 impl BatchStore {
@@ -150,7 +150,7 @@ impl BatchStore {
             batch_quota,
             validator_signer,
             persist_subscribers: DashMap::new(),
-            expiration_buffer_usecs,
+            _expiration_buffer_usecs: expiration_buffer_usecs,
         };
 
         if is_new_epoch {
@@ -351,7 +351,7 @@ impl BatchStore {
         // To help slow nodes catch up via execution without going to state sync we keep the blocks for 60 extra seconds
         // after the expiration time. This will help remote peers fetch batches that just expired but are within their
         // execution window.
-        let expiration_time = certified_time.saturating_sub(self.expiration_buffer_usecs);
+        let expiration_time = certified_time.saturating_sub(self._expiration_buffer_usecs);
         let expired_digests = self.expirations.lock().expire(expiration_time);
         let mut ret = Vec::new();
         for h in expired_digests {
@@ -504,8 +504,6 @@ pub trait BatchReader: Send + Sync {
         batch_info: BatchInfo,
         signers: Vec<PeerId>,
     ) -> Shared<Pin<Box<dyn Future<Output = ExecutorResult<Vec<SignedTransaction>>> + Send>>>;
-
-    fn update_certified_timestamp(&self, certified_time: u64);
 }
 
 struct BatchFetchUnit {
@@ -603,10 +601,6 @@ impl<T: QuorumStoreSender + Clone + Send + Sync + 'static> BatchReader for Batch
         responders: Vec<PeerId>,
     ) -> Shared<Pin<Box<dyn Future<Output = ExecutorResult<Vec<SignedTransaction>>> + Send>>> {
         self.get_or_fetch_batch(batch_info, responders)
-    }
-
-    fn update_certified_timestamp(&self, certified_time: u64) {
-        self.batch_store.update_certified_timestamp(certified_time);
     }
 }
 

@@ -18,9 +18,11 @@ extern crate scopeguard;
 extern crate core;
 
 mod block_storage;
+mod commit_reliable_broadcast;
 mod consensusdb;
 mod epoch_manager;
 mod error;
+mod execution_client;
 mod liveness;
 mod logging;
 mod metrics_safety_rules;
@@ -29,16 +31,12 @@ mod payload_client;
 mod pending_order_votes;
 mod pending_votes;
 pub mod persistent_liveness_storage;
-mod pipeline;
 pub mod quorum_store;
 mod rand;
 mod recovery_manager;
 mod round_manager;
-mod txn_notifier;
 pub mod util;
 
-mod block_preparer;
-// pub mod consensus_observer;
 /// AptosBFT implementation
 pub mod consensus_provider;
 /// Required by the telemetry service
@@ -46,10 +44,6 @@ pub mod counters;
 /// AptosNet interface.
 pub mod network_interface;
 mod payload_manager;
-mod transaction_deduper;
-mod transaction_shuffler;
-#[cfg(feature = "fuzzing")]
-pub use transaction_shuffler::transaction_shuffler_fuzzing;
 
 use aptos_metrics_core::IntGauge;
 pub use consensusdb::create_checkpoint;

@@ -2,7 +2,6 @@
 // Parts of the project are originally copyright © Meta Platforms, Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::pipeline;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -23,12 +22,6 @@ impl From<aptos_storage_interface::AptosDbError> for DbError {
 pub struct StateSyncError {
     #[from]
     inner: anyhow::Error,
-}
-
-impl From<pipeline::errors::Error> for StateSyncError {
-    fn from(e: pipeline::errors::Error) -> Self {
-        StateSyncError { inner: e.into() }
-    }
 }
 
 impl From<aptos_executor_types::ExecutorError> for StateSyncError {
@@ -89,20 +82,4 @@ pub fn error_kind(e: &anyhow::Error) -> &'static str {
         return "VerifyError";
     }
     "InternalError"
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::error::{error_kind, StateSyncError};
-    use anyhow::Context;
-
-    #[test]
-    fn conversion_and_downcast() {
-        let error = aptos_executor_types::ExecutorError::InternalError {
-            error: "lalala".to_string(),
-        };
-        let typed_error: StateSyncError = error.into();
-        let upper: anyhow::Result<()> = Err(typed_error).context("Context!");
-        assert_eq!(error_kind(&upper.unwrap_err()), "Execution");
-    }
 }

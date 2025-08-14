@@ -5,7 +5,6 @@
 //! Interface between Consensus and Network layers.
 
 use crate::{
-    pipeline,
     quorum_store::types::{Batch, BatchMsg, BatchRequest, BatchResponse},
     rand::rand_gen::network_messages::RandGenMessage,
 };
@@ -28,7 +27,7 @@ use aptos_network::{
 };
 use aptos_types::{epoch_change::EpochChangeProof, PeerId};
 use bytes::Bytes;
-pub use pipeline::commit_reliable_broadcast::CommitMessage;
+pub use crate::commit_reliable_broadcast::CommitMessage;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, time::Duration};
 

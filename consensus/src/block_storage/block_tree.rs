@@ -4,8 +4,6 @@
 
 use crate::{
     counters,
-    logging::{LogEvent, LogSchema},
-    persistent_liveness_storage::PersistentLivenessStorage,
     util::calculate_window_start_round,
 };
 use anyhow::{bail, ensure};
@@ -20,7 +18,6 @@ use aptos_crypto::HashValue;
 use aptos_logger::prelude::*;
 use aptos_types::{
     block_info::{BlockInfo, Round},
-    ledger_info::LedgerInfoWithSignatures,
 };
 use mirai_annotations::precondition;
 use std::{
@@ -49,22 +46,12 @@ impl LinkableBlock {
         &self.executed_block
     }
 
-    pub fn children(&self) -> &HashSet<HashValue> {
-        &self.children
-    }
-
     pub fn add_child(&mut self, child_id: HashValue) {
         assert!(
             self.children.insert(child_id),
             "Block {:x} already existed.",
             child_id,
         );
-    }
-}
-
-impl LinkableBlock {
-    pub fn id(&self) -> HashValue {
-        self.executed_block().id()
     }
 }
 
@@ -167,19 +154,19 @@ impl BlockTree {
             .collect::<Vec<QuorumCert>>()
     }
 
-    fn linkable_window_root(&self) -> &LinkableBlock {
-        self.get_linkable_block(&self.window_root_id)
-            .expect("Window root must exist")
-    }
-
-    fn remove_block(&mut self, block_id: HashValue) {
-        // Remove the block from the store
-        if let Some(block) = self.id_to_block.remove(&block_id) {
-            let round = block.executed_block().round();
-            self.round_to_ids.remove(&round);
-        };
-        self.id_to_quorum_cert.remove(&block_id);
-    }
+    // fn linkable_window_root(&self) -> &LinkableBlock {
+    //     self.get_linkable_block(&self.window_root_id)
+    //         .expect("Window root must exist")
+    // }
+    //
+    // fn remove_block(&mut self, block_id: HashValue) {
+    //     // Remove the block from the store
+    //     if let Some(block) = self.id_to_block.remove(&block_id) {
+    //         let round = block.executed_block().round();
+    //         self.round_to_ids.remove(&round);
+    //     };
+    //     self.id_to_quorum_cert.remove(&block_id);
+    // }
 
     pub(super) fn block_exists(&self, block_id: &HashValue) -> bool {
         self.id_to_block.contains_key(block_id)
@@ -339,12 +326,12 @@ impl BlockTree {
         }
     }
 
-    fn update_highest_commit_cert(&mut self, new_commit_cert: WrappedLedgerInfo) {
-        if new_commit_cert.commit_info().round() > self.highest_commit_cert.commit_info().round() {
-            self.highest_commit_cert = Arc::new(new_commit_cert);
-            self.update_commit_root(self.highest_commit_cert.commit_info().id());
-        }
-    }
+    // fn update_highest_commit_cert(&mut self, new_commit_cert: WrappedLedgerInfo) {
+    //     if new_commit_cert.commit_info().round() > self.highest_commit_cert.commit_info().round() {
+    //         self.highest_commit_cert = Arc::new(new_commit_cert);
+    //         self.update_commit_root(self.highest_commit_cert.commit_info().id());
+    //     }
+    // }
 
     #[allow(unexpected_cfgs)]
     pub(super) fn insert_quorum_cert(&mut self, qc: QuorumCert) -> anyhow::Result<()> {
@@ -403,56 +390,56 @@ impl BlockTree {
     /// B3--> B4, root = B3
     ///
     /// Note this function is read-only, use with process_pruned_blocks to do the actual prune.
-    pub(super) fn find_blocks_to_prune(
-        &self,
-        next_window_root_id: HashValue,
-    ) -> VecDeque<HashValue> {
-        // Nothing to do if this is the window root
-        if next_window_root_id == self.window_root_id {
-            return VecDeque::new();
-        }
-
-        let mut blocks_pruned = VecDeque::new();
-        let mut blocks_to_be_pruned = vec![self.linkable_window_root()];
-
-        while let Some(block_to_remove) = blocks_to_be_pruned.pop() {
-            block_to_remove.executed_block().abort_pipeline();
-            // Add the children to the blocks to be pruned (if any), but stop when it reaches the
-            // new root
-            for child_id in block_to_remove.children() {
-                if next_window_root_id == *child_id {
-                    continue;
-                }
-                blocks_to_be_pruned.push(
-                    self.get_linkable_block(child_id)
-                        .expect("Child must exist in the tree"),
-                );
-            }
-            // Track all the block ids removed
-            blocks_pruned.push_back(block_to_remove.id());
-        }
-        blocks_pruned
-    }
+    // pub(super) fn find_blocks_to_prune(
+    //     &self,
+    //     next_window_root_id: HashValue,
+    // ) -> VecDeque<HashValue> {
+    //     // Nothing to do if this is the window root
+    //     if next_window_root_id == self.window_root_id {
+    //         return VecDeque::new();
+    //     }
+    //
+    //     let mut blocks_pruned = VecDeque::new();
+    //     let mut blocks_to_be_pruned = vec![self.linkable_window_root()];
+    //
+    //     while let Some(block_to_remove) = blocks_to_be_pruned.pop() {
+    //         block_to_remove.executed_block().abort_pipeline();
+    //         // Add the children to the blocks to be pruned (if any), but stop when it reaches the
+    //         // new root
+    //         for child_id in block_to_remove.children() {
+    //             if next_window_root_id == *child_id {
+    //                 continue;
+    //             }
+    //             blocks_to_be_pruned.push(
+    //                 self.get_linkable_block(child_id)
+    //                     .expect("Child must exist in the tree"),
+    //             );
+    //         }
+    //         // Track all the block ids removed
+    //         blocks_pruned.push_back(block_to_remove.id());
+    //     }
+    //     blocks_pruned
+    // }
 
     pub(super) fn update_ordered_root(&mut self, root_id: HashValue) {
         assert!(self.block_exists(&root_id));
         self.ordered_root_id = root_id;
     }
 
-    pub(super) fn update_commit_root(&mut self, root_id: HashValue) {
-        assert!(self.block_exists(&root_id));
-        self.commit_root_id = root_id;
-    }
+    // pub(super) fn update_commit_root(&mut self, root_id: HashValue) {
+    //     assert!(self.block_exists(&root_id));
+    //     self.commit_root_id = root_id;
+    // }
 
-    pub(super) fn update_window_root(&mut self, root_id: HashValue) {
-        assert!(
-            self.block_exists(&root_id),
-            "Block {} not found, previous window_root: {}",
-            root_id,
-            self.window_root_id
-        );
-        self.window_root_id = root_id;
-    }
+    // pub(super) fn update_window_root(&mut self, root_id: HashValue) {
+    //     assert!(
+    //         self.block_exists(&root_id),
+    //         "Block {} not found, previous window_root: {}",
+    //         root_id,
+    //         self.window_root_id
+    //     );
+    //     self.window_root_id = root_id;
+    // }
 
     /// `window_root` is the first block in the [OrderedBlockWindow](OrderedBlockWindow)
     ///
@@ -494,21 +481,21 @@ impl BlockTree {
     /// Note that we do not necessarily remove the pruned blocks: they're kept in a separate buffer
     /// for some time in order to enable other peers to retrieve the blocks even after they've
     /// been committed.
-    pub(super) fn process_pruned_blocks(&mut self, mut newly_pruned_blocks: VecDeque<HashValue>) {
-        counters::NUM_BLOCKS_IN_TREE.sub(newly_pruned_blocks.len() as i64);
-        // The newly pruned blocks are pushed back to the deque pruned_block_ids.
-        // In case the overall number of the elements is greater than the predefined threshold,
-        // the oldest elements (in the front of the deque) are removed from the tree.
-        self.pruned_block_ids.append(&mut newly_pruned_blocks);
-        if self.pruned_block_ids.len() > self.max_pruned_blocks_in_mem {
-            let num_blocks_to_remove = self.pruned_block_ids.len() - self.max_pruned_blocks_in_mem;
-            for _ in 0..num_blocks_to_remove {
-                if let Some(id) = self.pruned_block_ids.pop_front() {
-                    self.remove_block(id);
-                }
-            }
-        }
-    }
+    // pub(super) fn process_pruned_blocks(&mut self, mut newly_pruned_blocks: VecDeque<HashValue>) {
+    //     counters::NUM_BLOCKS_IN_TREE.sub(newly_pruned_blocks.len() as i64);
+    //     // The newly pruned blocks are pushed back to the deque pruned_block_ids.
+    //     // In case the overall number of the elements is greater than the predefined threshold,
+    //     // the oldest elements (in the front of the deque) are removed from the tree.
+    //     self.pruned_block_ids.append(&mut newly_pruned_blocks);
+    //     if self.pruned_block_ids.len() > self.max_pruned_blocks_in_mem {
+    //         let num_blocks_to_remove = self.pruned_block_ids.len() - self.max_pruned_blocks_in_mem;
+    //         for _ in 0..num_blocks_to_remove {
+    //             if let Some(id) = self.pruned_block_ids.pop_front() {
+    //                 self.remove_block(id);
+    //             }
+    //         }
+    //     }
+    // }
 
     /// Returns all the blocks between the commit root and the given block, including the given block
     /// but excluding the root.
@@ -564,41 +551,41 @@ impl BlockTree {
         self.max_pruned_blocks_in_mem
     }
 
-    /// Update the counters for committed blocks and prune them from the in-memory and persisted store.
-    pub fn commit_callback(
-        &mut self,
-        storage: Arc<dyn PersistentLivenessStorage>,
-        block_id: HashValue,
-        block_round: Round,
-        finality_proof: WrappedLedgerInfo,
-        commit_decision: LedgerInfoWithSignatures,
-        window_size: Option<u64>,
-    ) {
-        let current_round = self.commit_root().round();
-        let committed_round = block_round;
-        let commit_proof = finality_proof
-            .create_merged_with_executed_state(commit_decision)
-            .expect("Inconsistent commit proof and evaluation decision, cannot commit block");
-
-        debug!(
-            LogSchema::new(LogEvent::CommitViaBlock).round(current_round),
-            committed_round = committed_round,
-            block_id = block_id,
-        );
-
-        let window_root_id = self.find_window_root(block_id, window_size);
-        let ids_to_remove = self.find_blocks_to_prune(window_root_id);
-
-        if let Err(e) = storage.prune_tree(ids_to_remove.clone().into_iter().collect()) {
-            // it's fine to fail here, as long as the commit succeeds, the next restart will clean
-            // up dangling blocks, and we need to prune the tree to keep the root consistent with
-            // executor.
-            warn!(error = ?e, "fail to delete block");
-        }
-        self.process_pruned_blocks(ids_to_remove);
-        self.update_window_root(window_root_id);
-        self.update_highest_commit_cert(commit_proof);
-    }
+    // /// Update the counters for committed blocks and prune them from the in-memory and persisted store.
+    // pub fn commit_callback(
+    //     &mut self,
+    //     storage: Arc<dyn PersistentLivenessStorage>,
+    //     block_id: HashValue,
+    //     block_round: Round,
+    //     finality_proof: WrappedLedgerInfo,
+    //     commit_decision: LedgerInfoWithSignatures,
+    //     window_size: Option<u64>,
+    // ) {
+    //     let current_round = self.commit_root().round();
+    //     let committed_round = block_round;
+    //     let commit_proof = finality_proof
+    //         .create_merged_with_executed_state(commit_decision)
+    //         .expect("Inconsistent commit proof and evaluation decision, cannot commit block");
+    //
+    //     debug!(
+    //         LogSchema::new(LogEvent::CommitViaBlock).round(current_round),
+    //         committed_round = committed_round,
+    //         block_id = block_id,
+    //     );
+    //
+    //     let window_root_id = self.find_window_root(block_id, window_size);
+    //     let ids_to_remove = self.find_blocks_to_prune(window_root_id);
+    //
+    //     if let Err(e) = storage.prune_tree(ids_to_remove.clone().into_iter().collect()) {
+    //         // it's fine to fail here, as long as the commit succeeds, the next restart will clean
+    //         // up dangling blocks, and we need to prune the tree to keep the root consistent with
+    //         // executor.
+    //         warn!(error = ?e, "fail to delete block");
+    //     }
+    //     self.process_pruned_blocks(ids_to_remove);
+    //     self.update_window_root(window_root_id);
+    //     self.update_highest_commit_cert(commit_proof);
+    // }
 }
 
 #[cfg(any(test, feature = "fuzzing"))]

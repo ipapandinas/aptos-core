@@ -21,7 +21,6 @@ use crate::{
     network_interface::ConsensusMsg,
     payload_manager::TPayloadManager,
     persistent_liveness_storage::{LedgerRecoveryData, PersistentLivenessStorage, RecoveryData},
-    pipeline::execution_client::TExecutionClient,
     util::calculate_window_start_round,
 };
 use anyhow::{anyhow, bail, ensure, Context};
@@ -50,6 +49,7 @@ use futures_channel::oneshot;
 use rand::{prelude::*, Rng};
 use std::{clone::Clone, cmp::min, fmt::Display, sync::Arc, time::Duration};
 use tokio::{time, time::timeout};
+use crate::execution_client::TExecutionClient;
 
 #[derive(Debug, PartialEq, Eq)]
 /// Whether we need to do block retrieval if we want to insert a Quorum Cert.
@@ -71,21 +71,7 @@ impl BlockStore {
         let max_commit_gap = 30.max(2 * self.vote_back_pressure_limit);
         let min_commit_round = li.commit_info().round().saturating_sub(max_commit_gap);
 
-        if let Some(pre_commit_status) = self.pre_commit_status() {
-            let mut status_guard = pre_commit_status.lock();
-            if block_not_exist || status_guard.round() < min_commit_round {
-                // pause the pre_commit so that pre_commit task doesn't over-commit
-                // it can still commit if it receives the LI previously forwarded,
-                // but it won't exceed the LI here
-                // it'll resume after state sync is done
-                status_guard.pause();
-                true
-            } else {
-                false
-            }
-        } else {
-            block_not_exist || self.commit_root().round() < min_commit_round
-        }
+        block_not_exist || self.commit_root().round() < min_commit_round
     }
 
     /// Checks if quorum certificate can be inserted in block store without RPC
@@ -280,12 +266,6 @@ impl BlockStore {
     ) -> anyhow::Result<()> {
         if !self.need_sync_for_ledger_info(highest_commit_cert.ledger_info()) {
             return Ok(());
-        }
-
-        if let Some(pre_commit_status) = self.pre_commit_status() {
-            defer! {
-                pre_commit_status.lock().resume();
-            }
         }
 
         let (root, root_metadata, blocks, quorum_certs) = Self::fast_forward_sync(

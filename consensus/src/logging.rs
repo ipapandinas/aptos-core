@@ -21,7 +21,6 @@ pub struct LogSchema {
 #[derive(Serialize)]
 pub enum LogEvent {
     BroadcastOrderVote,
-    CommitViaBlock,
     CommitViaSync,
     IncrementalProofExpired,
     NetworkReceiveProposal,

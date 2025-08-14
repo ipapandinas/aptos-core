@@ -39,7 +39,6 @@ use crate::{
     },
     payload_manager::{DirectMempoolPayloadManager, TPayloadManager},
     persistent_liveness_storage::{LedgerRecoveryData, PersistentLivenessStorage, RecoveryData},
-    pipeline::execution_client::TExecutionClient,
     quorum_store::{
         quorum_store_builder::{DirectMempoolInnerBuilder, InnerBuilder, QuorumStoreBuilder},
         quorum_store_coordinator::CoordinatorCommand,
@@ -93,7 +92,6 @@ use aptos_types::{
         RandomnessConfigSeqNum, ValidatorSet,
     },
     randomness::{RandKeys, WvufPP, WVUF},
-    validator_signer::ValidatorSigner,
     validator_verifier::ValidatorVerifier,
 };
 use aptos_validator_transaction_pool::VTxnPoolState;
@@ -113,6 +111,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+use crate::execution_client::TExecutionClient;
 
 /// Range of rounds (window) that we might be calling proposer election
 /// functions with at any given time, in addition to the proposer history length.
@@ -753,7 +752,7 @@ impl<P: OnChainConfigProvider> EpochManager<P> {
 
     async fn start_round_manager(
         &mut self,
-        consensus_key: Arc<PrivateKey>,
+        _consensus_key: Arc<PrivateKey>,
         recovery_data: RecoveryData,
         epoch_state: Arc<EpochState>,
         onchain_consensus_config: OnChainConsensusConfig,
@@ -763,9 +762,9 @@ impl<P: OnChainConfigProvider> EpochManager<P> {
         network_sender: Arc<NetworkSender>,
         payload_client: Arc<dyn PayloadClient>,
         payload_manager: Arc<dyn TPayloadManager>,
-        rand_config: Option<RandConfig>,
+        _rand_config: Option<RandConfig>,
         fast_rand_config: Option<RandConfig>,
-        rand_msg_rx: aptos_channel::Receiver<AccountAddress, IncomingRandGenRequest>,
+        _rand_msg_rx: aptos_channel::Receiver<AccountAddress, IncomingRandGenRequest>,
     ) {
         let epoch = epoch_state.epoch;
         info!(
@@ -814,24 +813,9 @@ impl<P: OnChainConfigProvider> EpochManager<P> {
         let safety_rules_container = Arc::new(Mutex::new(safety_rules));
 
         self.execution_client
-            .start_epoch(
-                consensus_key.clone(),
-                epoch_state.clone(),
-                safety_rules_container.clone(),
-                payload_manager.clone(),
-                &onchain_consensus_config,
-                &onchain_execution_config,
-                &onchain_randomness_config,
-                rand_config,
-                fast_rand_config.clone(),
-                rand_msg_rx,
-                recovery_data.commit_root_block().round(),
-            )
+            .start_epoch()
             .await;
-        let consensus_sk = consensus_key;
 
-        let signer = Arc::new(ValidatorSigner::new(self.author, consensus_sk));
-        let pipeline_builder = self.execution_client.pipeline_builder(signer);
         info!(epoch = epoch, "Create BlockStore");
         // Read the last vote, before "moving" `recovery_data`
         let last_vote = recovery_data.last_vote();
@@ -846,7 +830,6 @@ impl<P: OnChainConfigProvider> EpochManager<P> {
             onchain_consensus_config.order_vote_enabled(),
             onchain_consensus_config.window_size(),
             self.pending_blocks.clone(),
-            Some(pipeline_builder),
         ));
 
         let failures_tracker = Arc::new(Mutex::new(ExponentialWindowFailureTracker::new(

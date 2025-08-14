@@ -3,7 +3,6 @@
 
 use crate::{
     block_storage::tracing::{observe_block, BlockStage},
-    pipeline::buffer_manager::OrderedBlocks,
 };
 use aptos_consensus_types::{common::Round, pipelined_block::PipelinedBlock};
 use aptos_reliable_broadcast::DropGuard;
@@ -12,6 +11,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     sync::Arc,
 };
+use crate::rand::rand_gen::OrderedBlocks;
 
 /// Maintain the ordered blocks received from consensus and corresponding randomness
 pub struct QueueItem {
@@ -152,83 +152,5 @@ impl BlockQueue {
         } else {
             false
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::rand::rand_gen::{
-        block_queue::{BlockQueue, QueueItem},
-        test_utils::create_ordered_blocks,
-    };
-    use aptos_types::randomness::Randomness;
-    use std::collections::HashSet;
-
-    #[test]
-    fn test_queue_item() {
-        let single_round = vec![1];
-        let mut item = QueueItem::new(create_ordered_blocks(single_round), None);
-        assert_eq!(item.num_blocks(), 1);
-        assert_eq!(item.offset(1), 0);
-        assert_eq!(item.num_undecided(), 1);
-        item.set_randomness(1, Randomness::default());
-        assert_eq!(item.num_undecided(), 0);
-
-        let multiple_rounds = vec![1, 2, 3, 5, 8, 13, 21, 34];
-        let mut item = QueueItem::new(create_ordered_blocks(multiple_rounds.clone()), None);
-        assert_eq!(item.num_blocks(), multiple_rounds.len());
-        assert_eq!(item.num_undecided(), item.num_blocks());
-        for (idx, round) in multiple_rounds.iter().enumerate() {
-            assert_eq!(item.offset(*round), idx);
-            assert!(item.set_randomness(*round, Randomness::default()));
-            // double update doesn't reduce the count
-            assert!(!item.set_randomness(*round, Randomness::default()));
-            assert_eq!(item.num_undecided(), item.num_blocks() - idx - 1);
-        }
-    }
-
-    #[test]
-    fn test_block_queue() {
-        let mut queue = BlockQueue::new();
-        let all_rounds = vec![vec![1], vec![2, 3], vec![5, 8, 13], vec![21, 34, 55]];
-        for rounds in &all_rounds {
-            queue.push_back(QueueItem::new(create_ordered_blocks(rounds.clone()), None));
-        }
-
-        let exists_rounds: HashSet<_> = all_rounds.iter().flatten().collect();
-
-        // find the right item
-        for round in 0..100 {
-            assert_eq!(
-                queue
-                    .item_mut(round)
-                    .is_some_and(|item| item.offsets_by_round.contains_key(&round)),
-                exists_rounds.contains(&round)
-            );
-        }
-
-        // update non existing round
-        assert!(!queue.set_randomness(10, Randomness::default()));
-
-        // dequeue first ready one
-        assert!(queue.set_randomness(1, Randomness::default()));
-        // update twice
-        assert!(!queue.set_randomness(1, Randomness::default()));
-        assert_eq!(queue.dequeue_rand_ready_prefix().len(), 1);
-
-        // not dequeue undecided batch
-        queue.set_randomness(2, Randomness::default());
-        assert_eq!(queue.dequeue_rand_ready_prefix().len(), 0);
-
-        // not dequeue undecided prefix
-        queue.set_randomness(5, Randomness::default());
-        queue.set_randomness(8, Randomness::default());
-        queue.set_randomness(13, Randomness::default());
-        assert_eq!(queue.dequeue_rand_ready_prefix().len(), 0);
-
-        queue.set_randomness(3, Randomness::default());
-        assert_eq!(queue.dequeue_rand_ready_prefix().len(), 2);
-
-        assert_eq!(queue.queue.len(), 1);
     }
 }

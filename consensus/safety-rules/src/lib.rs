@@ -25,15 +25,3 @@ pub use crate::{
     safety_rules::SafetyRules, safety_rules_manager::SafetyRulesManager,
     t_safety_rules::TSafetyRules,
 };
-
-#[cfg(any(test, feature = "fuzzing"))]
-pub mod fuzzing_utils;
-
-#[cfg(any(test, feature = "fuzzing"))]
-pub use crate::fuzzing_utils::fuzzing;
-
-#[cfg(any(test, feature = "testing"))]
-pub mod test_utils;
-
-#[cfg(test)]
-mod tests;

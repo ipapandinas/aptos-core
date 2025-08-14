@@ -4,7 +4,7 @@
 use crate::{
     counters,
     payload_manager::TPayloadManager,
-    quorum_store::{batch_store::BatchReader, quorum_store_coordinator::CoordinatorCommand},
+    quorum_store::batch_store::BatchReader,
 };
 use aptos_bitvec::BitVec;
 use aptos_config::config::BlockTransactionFilterConfig;
@@ -18,44 +18,37 @@ use aptos_executor_types::*;
 use aptos_logger::prelude::*;
 use aptos_types::{transaction::SignedTransaction, PeerId};
 use async_trait::async_trait;
-use futures::{channel::mpsc::Sender, future::Shared};
+use futures::future::Shared;
 use itertools::Itertools;
 use std::{collections::HashMap, future::Future, ops::Deref, pin::Pin, sync::Arc};
 
-pub trait TQuorumStoreCommitNotifier: Send + Sync {
-    fn notify(&self, block_timestamp: u64, batches: Vec<BatchInfo>);
-}
-
-pub struct QuorumStoreCommitNotifier {
-    coordinator_tx: Sender<CoordinatorCommand>,
-}
-
-impl QuorumStoreCommitNotifier {
-    pub fn new(coordinator_tx: Sender<CoordinatorCommand>) -> Self {
-        Self { coordinator_tx }
-    }
-}
-
-impl TQuorumStoreCommitNotifier for QuorumStoreCommitNotifier {
-    fn notify(&self, block_timestamp: u64, batches: Vec<BatchInfo>) {
-        let mut tx = self.coordinator_tx.clone();
-
-        if let Err(e) = tx.try_send(CoordinatorCommand::CommitNotification(
-            block_timestamp,
-            batches,
-        )) {
-            warn!(
-                "CommitNotification failed. Is the epoch shutting down? error: {}",
-                e
-            );
-        }
-    }
-}
+// pub trait TQuorumStoreCommitNotifier: Send + Sync {
+//     fn notify(&self, block_timestamp: u64, batches: Vec<BatchInfo>);
+// }
+//
+// pub struct QuorumStoreCommitNotifier {
+//     coordinator_tx: Sender<CoordinatorCommand>,
+// }
+//
+// impl TQuorumStoreCommitNotifier for QuorumStoreCommitNotifier {
+//     fn notify(&self, block_timestamp: u64, batches: Vec<BatchInfo>) {
+//         let mut tx = self.coordinator_tx.clone();
+//
+//         if let Err(e) = tx.try_send(CoordinatorCommand::CommitNotification(
+//             block_timestamp,
+//             batches,
+//         )) {
+//             warn!(
+//                 "CommitNotification failed. Is the epoch shutting down? error: {}",
+//                 e
+//             );
+//         }
+//     }
+// }
 
 /// A payload manager that resolves the transactions in a block's payload from the quorum store.
 pub struct QuorumStorePayloadManager {
     batch_reader: Arc<dyn BatchReader>,
-    commit_notifier: Box<dyn TQuorumStoreCommitNotifier>,
     ordered_authors: Vec<PeerId>,
     address_to_validator_index: HashMap<PeerId, usize>,
     _enable_payload_v2: bool,
@@ -64,14 +57,12 @@ pub struct QuorumStorePayloadManager {
 impl QuorumStorePayloadManager {
     pub fn new(
         batch_reader: Arc<dyn BatchReader>,
-        commit_notifier: Box<dyn TQuorumStoreCommitNotifier>,
         ordered_authors: Vec<PeerId>,
         address_to_validator_index: HashMap<PeerId, usize>,
         enable_payload_v2: bool,
     ) -> Self {
         Self {
             batch_reader,
-            commit_notifier,
             ordered_authors,
             address_to_validator_index,
             _enable_payload_v2: enable_payload_v2,
@@ -151,49 +142,6 @@ impl QuorumStorePayloadManager {
 
 #[async_trait]
 impl TPayloadManager for QuorumStorePayloadManager {
-    fn notify_commit(&self, block_timestamp: u64, payloads: Vec<Payload>) {
-        self.batch_reader
-            .update_certified_timestamp(block_timestamp);
-
-        let batches: Vec<_> = payloads
-            .into_iter()
-            .flat_map(|payload| match payload {
-                Payload::DirectMempool(_) => {
-                    unreachable!("InQuorumStore should be used");
-                },
-                Payload::InQuorumStore(proof_with_status) => proof_with_status
-                    .proofs
-                    .iter()
-                    .map(|proof| proof.info().clone())
-                    .collect::<Vec<_>>(),
-                Payload::InQuorumStoreWithLimit(proof_with_status) => proof_with_status
-                    .proof_with_data
-                    .proofs
-                    .iter()
-                    .map(|proof| proof.info().clone())
-                    .collect::<Vec<_>>(),
-                Payload::QuorumStoreInlineHybrid(inline_batches, proof_with_data, _)
-                | Payload::QuorumStoreInlineHybridV2(inline_batches, proof_with_data, _) => {
-                    inline_batches
-                        .iter()
-                        .map(|(batch_info, _)| batch_info.clone())
-                        .chain(
-                            proof_with_data
-                                .proofs
-                                .iter()
-                                .map(|proof| proof.info().clone()),
-                        )
-                        .collect::<Vec<_>>()
-                },
-                Payload::OptQuorumStore(opt_quorum_store_payload) => {
-                    opt_quorum_store_payload.into_inner().get_all_batch_infos()
-                },
-            })
-            .collect();
-
-        self.commit_notifier.notify(block_timestamp, batches);
-    }
-
     fn prefetch_payload_data(&self, payload: &Payload, author: Author, timestamp: u64) {
         // This is deprecated.
         // TODO(ibalajiarun): Remove this after migrating to OptQuorumStore type

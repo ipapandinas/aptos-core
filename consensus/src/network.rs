@@ -12,7 +12,7 @@ use crate::{
     logging::{LogEvent, LogSchema},
     monitor,
     network_interface::{ConsensusMsg, ConsensusNetworkClient, RPC},
-    pipeline::commit_reliable_broadcast::CommitMessage,
+    commit_reliable_broadcast::CommitMessage,
     quorum_store::types::{Batch, BatchMsg, BatchRequest, BatchResponse},
     rand::rand_gen::{
         network_messages::{RandGenMessage, RandMessage},

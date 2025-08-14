@@ -24,7 +24,7 @@ use aptos_validator_transaction_pool::VTxnPoolState;
 use futures::channel::mpsc;
 use std::sync::Arc;
 use tokio::runtime::Runtime;
-use crate::pipeline::execution_client::DummyExecutionClient;
+use crate::execution_client::DummyExecutionClient;
 
 /// Helper function to start consensus based on configuration and return the runtime
 #[allow(clippy::unwrap_used)]

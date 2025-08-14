@@ -9,7 +9,6 @@ use crate::{
     network::NetworkSender,
     payload_manager::TPayloadManager,
     persistent_liveness_storage::{PersistentLivenessStorage, RecoveryData},
-    pipeline::execution_client::TExecutionClient,
     round_manager::VerifiedEvent,
 };
 use anyhow::{anyhow, ensure, Context, Result};
@@ -23,6 +22,7 @@ use aptos_types::{block_info::Round, epoch_state::EpochState};
 use futures::{FutureExt, StreamExt};
 use futures_channel::oneshot;
 use std::{mem::Discriminant, process, sync::Arc};
+use crate::execution_client::TExecutionClient;
 
 /// If the node can't recover corresponding blocks from local storage, RecoveryManager is responsible
 /// for processing the events carrying sync info and use the info to retrieve blocks from peers

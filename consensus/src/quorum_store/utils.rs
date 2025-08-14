@@ -7,7 +7,6 @@ use aptos_consensus_types::{
     proof_of_store::BatchInfo,
 };
 use aptos_logger::prelude::*;
-use aptos_mempool::{QuorumStoreRequest, QuorumStoreResponse};
 use aptos_types::{quorum_store::BatchId, transaction::SignedTransaction, PeerId};
 use chrono::Utc;
 use futures::channel::{mpsc::Sender, oneshot};
@@ -18,6 +17,7 @@ use std::{
     time::Duration,
 };
 use tokio::time::timeout;
+use aptos_consensus_types::mempool::{QuorumStoreRequest, QuorumStoreResponse};
 
 pub(crate) struct Timeouts<T> {
     timeouts: VecDeque<(i64, T)>,

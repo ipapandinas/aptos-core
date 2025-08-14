@@ -33,7 +33,6 @@ use aptos_consensus_types::{
 };
 use aptos_crypto::bls12381::PrivateKey;
 use aptos_logger::prelude::*;
-use aptos_mempool::QuorumStoreRequest;
 use aptos_storage_interface::DbReader;
 use aptos_types::{
     account_address::AccountAddress, validator_signer::ValidatorSigner,
@@ -42,6 +41,7 @@ use aptos_types::{
 use futures::StreamExt;
 use futures_channel::mpsc::{Receiver, Sender};
 use std::{sync::Arc, time::Duration};
+use aptos_consensus_types::mempool::QuorumStoreRequest;
 
 pub enum QuorumStoreBuilder {
     DirectMempool(DirectMempoolInnerBuilder),

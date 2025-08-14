@@ -17,13 +17,13 @@ use aptos_config::config::NodeConfig;
 use aptos_consensus_notifications::ConsensusNotificationSender;
 use aptos_event_notifications::{DbBackedOnChainConfig, ReconfigNotificationListener};
 use aptos_logger::prelude::*;
-use aptos_mempool::QuorumStoreRequest;
 use aptos_network::application::interface::{NetworkClient, NetworkServiceEvents};
 use aptos_storage_interface::DbReaderWriter;
 use aptos_validator_transaction_pool::VTxnPoolState;
 use futures::channel::mpsc;
 use std::sync::Arc;
 use tokio::runtime::Runtime;
+use aptos_consensus_types::mempool::QuorumStoreRequest;
 use crate::execution_client::DummyExecutionClient;
 
 /// Helper function to start consensus based on configuration and return the runtime

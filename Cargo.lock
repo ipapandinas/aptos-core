@@ -941,7 +941,6 @@ dependencies = [
  "aptos-fallible",
  "aptos-infallible",
  "aptos-logger",
- "aptos-mempool",
  "aptos-metrics-core",
  "aptos-network",
  "aptos-reliable-broadcast",

@@ -8,7 +8,6 @@ use aptos_consensus_types::{
     request_response::{GetPayloadCommand, GetPayloadResponse},
 };
 use aptos_logger::prelude::*;
-use aptos_mempool::{QuorumStoreRequest, QuorumStoreResponse};
 use aptos_types::transaction::SignedTransaction;
 use futures::{
     channel::{
@@ -22,6 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::time::timeout;
+use aptos_consensus_types::mempool::{QuorumStoreRequest, QuorumStoreResponse};
 
 pub struct DirectMempoolQuorumStore {
     consensus_receiver: Receiver<GetPayloadCommand>,

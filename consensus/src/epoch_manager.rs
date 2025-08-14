@@ -74,7 +74,6 @@ use aptos_dkg::{
 use aptos_event_notifications::ReconfigNotificationListener;
 use aptos_infallible::{duration_since_epoch, Mutex};
 use aptos_logger::prelude::*;
-use aptos_mempool::QuorumStoreRequest;
 use aptos_network::{application::interface::NetworkClient, protocols::network::Event};
 use aptos_safety_rules::{
     safety_rules_manager, Error, PersistentSafetyStorage, SafetyRulesManager,
@@ -111,6 +110,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+use aptos_consensus_types::mempool::QuorumStoreRequest;
 use crate::execution_client::TExecutionClient;
 
 /// Range of rounds (window) that we might be calling proposer election

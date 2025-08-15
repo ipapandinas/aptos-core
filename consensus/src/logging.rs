@@ -46,15 +46,6 @@ pub enum LogEvent {
     Timeout,
     Vote,
     VoteNIL,
-    // log events related to randomness generation
-    BroadcastRandShare,
-    ReceiveProactiveRandShare,
-    ReceiveReactiveRandShare,
-    BroadcastAugData,
-    ReceiveAugData,
-    BroadcastCertifiedAugData,
-    ReceiveCertifiedAugData,
-    ReceiveRandShareFastPath,
 }
 
 impl LogSchema {

@@ -30,7 +30,7 @@ use crate::{
     monitor,
     network::{
         DeprecatedIncomingBlockRetrievalRequest, IncomingBatchRetrievalRequest,
-        IncomingBlockRetrievalRequest, IncomingRandGenRequest,
+        IncomingBlockRetrievalRequest,
         IncomingRpcRequest, NetworkReceivers, NetworkSender,
     },
     network_interface::{ConsensusMsg, ConsensusNetworkClient},
@@ -126,8 +126,6 @@ pub struct EpochManager {
     storage: Arc<dyn PersistentLivenessStorage>,
     safety_rules_manager: SafetyRulesManager,
     vtxn_pool: VTxnPoolState,
-    // channels to rand manager
-    rand_manager_msg_tx: Option<aptos_channel::Sender<AccountAddress, IncomingRandGenRequest>>,
     // channels to round manager
     round_manager_tx: Option<
         aptos_channel::Sender<(Author, Discriminant<VerifiedEvent>), (Author, VerifiedEvent)>,
@@ -197,7 +195,6 @@ impl EpochManager {
             storage,
             safety_rules_manager,
             vtxn_pool,
-            rand_manager_msg_tx: None,
             round_manager_tx: None,
             round_manager_close_tx: None,
             buffered_proposal_tx: None,
@@ -611,9 +608,6 @@ impl EpochManager {
         }
         self.round_manager_tx = None;
         self.dag_shutdown_tx = None;
-
-        // Shutdown the previous rand manager
-        self.rand_manager_msg_tx = None;
 
         // Shutdown the previous buffer manager, to release the SafetyRule client
         self.execution_client.end_epoch().await;
@@ -1321,13 +1315,6 @@ impl EpochManager {
             },
             IncomingRpcRequest::CommitRequest(request) => {
                 self.execution_client.send_commit_msg(peer_id, request)
-            },
-            IncomingRpcRequest::RandGenRequest(request) => {
-                if let Some(tx) = &self.rand_manager_msg_tx {
-                    tx.push(peer_id, request)
-                } else {
-                    bail!("Rand manager not started");
-                }
             },
             IncomingRpcRequest::BlockRetrieval(request) => {
                 if let Some(tx) = &self.block_retrieval_tx {

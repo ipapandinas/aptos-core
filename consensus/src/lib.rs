@@ -9,9 +9,6 @@
 //! The consensus protocol implemented is AptosBFT (based on
 //! [DiemBFT](https://developers.diem.com/papers/diem-consensus-state-machine-replication-in-the-diem-blockchain/2021-08-17.pdf)).
 
-#![cfg_attr(feature = "fuzzing", allow(dead_code))]
-#![recursion_limit = "512"]
-
 #[macro_use(defer)]
 extern crate scopeguard;
 
@@ -32,7 +29,6 @@ mod pending_order_votes;
 mod pending_votes;
 pub mod persistent_liveness_storage;
 pub mod quorum_store;
-mod rand;
 mod recovery_manager;
 mod round_manager;
 pub mod util;

@@ -932,9 +932,6 @@ dependencies = [
  "aptos-consensus-notifications",
  "aptos-consensus-types",
  "aptos-crypto",
- "aptos-crypto-derive",
- "aptos-dkg",
- "aptos-enum-conversion-derive",
  "aptos-experimental-runtimes",
  "aptos-fallible",
  "aptos-infallible",
@@ -947,7 +944,6 @@ dependencies = [
  "aptos-schemadb",
  "aptos-short-hex-str",
  "aptos-storage-interface",
- "aptos-time-service",
  "aptos-types",
  "aptos-validator-transaction-pool",
  "async-trait",
@@ -961,7 +957,6 @@ dependencies = [
  "fail",
  "futures",
  "futures-channel",
- "hex",
  "itertools 0.13.0",
  "mini-moka",
  "mirai-annotations",
@@ -973,11 +968,8 @@ dependencies = [
  "rayon",
  "scopeguard",
  "serde",
- "serde_bytes",
- "sha3 0.9.1",
  "thiserror",
  "tokio",
- "tokio-retry",
 ]
 
 [[package]]

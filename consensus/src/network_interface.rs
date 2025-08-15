@@ -6,7 +6,6 @@
 
 use crate::{
     quorum_store::types::{Batch, BatchMsg, BatchRequest, BatchResponse},
-    rand::rand_gen::network_messages::RandGenMessage,
 };
 use aptos_config::network_id::{NetworkId, PeerNetworkId};
 use aptos_consensus_types::{
@@ -73,8 +72,6 @@ pub enum ConsensusMsg {
     ProofOfStoreMsg(Box<ProofOfStoreMsg>),
     /// Commit message
     CommitMessage(Box<CommitMessage>),
-    /// Randomness generation message
-    RandGenMessage(RandGenMessage),
     /// Quorum Store: Response to the batch request.
     BatchResponseV2(Box<BatchResponse>),
     /// OrderVoteMsg is the struct that is broadcasted by a validator on receiving quorum certificate
@@ -108,7 +105,6 @@ impl ConsensusMsg {
             ConsensusMsg::SignedBatchInfo(_) => "SignedBatchInfo",
             ConsensusMsg::ProofOfStoreMsg(_) => "ProofOfStoreMsg",
             ConsensusMsg::CommitMessage(_) => "CommitMessage",
-            ConsensusMsg::RandGenMessage(_) => "RandGenMessage",
             ConsensusMsg::BatchResponseV2(_) => "BatchResponseV2",
             ConsensusMsg::RoundTimeoutMsg(_) => "RoundTimeoutV2",
             ConsensusMsg::BlockRetrievalRequest(_) => "BlockRetrievalRequest",

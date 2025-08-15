@@ -14,9 +14,6 @@ use crate::{
     network_interface::{ConsensusMsg, ConsensusNetworkClient, RPC},
     commit_reliable_broadcast::CommitMessage,
     quorum_store::types::{Batch, BatchMsg, BatchRequest, BatchResponse},
-    rand::rand_gen::{
-        network_messages::RandGenMessage,
-    },
 };
 use anyhow::{anyhow, bail, ensure};
 use aptos_channels::{self, aptos_channel, message_queues::QueueStyle};
@@ -108,21 +105,12 @@ pub struct IncomingCommitRequest {
 }
 
 #[derive(Debug)]
-pub struct IncomingRandGenRequest {
-    pub req: RandGenMessage,
-    pub sender: Author,
-    pub protocol: ProtocolId,
-    pub response_sender: oneshot::Sender<Result<Bytes, RpcError>>,
-}
-
-#[derive(Debug)]
 pub enum IncomingRpcRequest {
     /// NOTE: This is being phased out in two releases to accommodate `IncomingBlockRetrievalRequestV2`
     /// TODO @bchocho @hariria can remove after all nodes upgrade to release with enum BlockRetrievalRequest (not struct)
     DeprecatedBlockRetrieval(DeprecatedIncomingBlockRetrievalRequest),
     BatchRetrieval(IncomingBatchRetrievalRequest),
     CommitRequest(IncomingCommitRequest),
-    RandGenRequest(IncomingRandGenRequest),
     BlockRetrieval(IncomingBlockRetrievalRequest),
 }
 
@@ -131,7 +119,6 @@ impl IncomingRpcRequest {
     pub fn epoch(&self) -> Option<u64> {
         match self {
             IncomingRpcRequest::BatchRetrieval(req) => Some(req.req.epoch()),
-            IncomingRpcRequest::RandGenRequest(req) => Some(req.req.epoch()),
             IncomingRpcRequest::CommitRequest(req) => req.req.epoch(),
             IncomingRpcRequest::DeprecatedBlockRetrieval(_) => None,
             IncomingRpcRequest::BlockRetrieval(_) => None,
@@ -719,23 +706,6 @@ impl NetworkTask {
                             }
                             Self::push_msg(peer_id, consensus_msg, &self.consensus_messages_tx);
                         },
-                        // TODO: get rid of the rpc dummy value
-                        ConsensusMsg::RandGenMessage(req) => {
-                            let (tx, _rx) = oneshot::channel();
-                            let req_with_callback =
-                                IncomingRpcRequest::RandGenRequest(IncomingRandGenRequest {
-                                    req,
-                                    sender: peer_id,
-                                    protocol: RPC[0],
-                                    response_sender: tx,
-                                });
-                            if let Err(e) = self.rpc_tx.push(
-                                (peer_id, discriminant(&req_with_callback)),
-                                (peer_id, req_with_callback),
-                            ) {
-                                warn!(error = ?e, "aptos channel closed");
-                            };
-                        },
                         _ => {
                             warn!(remote_peer = peer_id, "Unexpected direct send msg");
                             continue;
@@ -792,14 +762,6 @@ impl NetworkTask {
                         ConsensusMsg::CommitMessage(req) => {
                             IncomingRpcRequest::CommitRequest(IncomingCommitRequest {
                                 req: *req,
-                                protocol,
-                                response_sender: callback,
-                            })
-                        },
-                        ConsensusMsg::RandGenMessage(req) => {
-                            IncomingRpcRequest::RandGenRequest(IncomingRandGenRequest {
-                                req,
-                                sender: peer_id,
                                 protocol,
                                 response_sender: callback,
                             })

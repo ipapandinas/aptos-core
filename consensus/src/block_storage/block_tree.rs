@@ -441,40 +441,40 @@ impl BlockTree {
     //     self.window_root_id = root_id;
     // }
 
-    /// `window_root` is the first block in the [OrderedBlockWindow](OrderedBlockWindow)
-    ///
-    /// ```text
-    ///                 block_window
-    ///                       ↓
-    ///              ┌──────────────────┐
-    ///  Genesis ──> │ A1 ──> A2 ──> A3 │ ──> A4
-    ///              └──────────────────┘
-    ///                 ↑                      ↑
-    ///            window_root          block_to_commit
-    /// ```
-    pub(super) fn find_window_root(
-        &self,
-        block_to_commit_id: HashValue,
-        window_size: Option<u64>,
-    ) -> HashValue {
-        // Window Size is None only if execution pool is off
-        if let Some(window_size) = window_size {
-            assert_ne!(window_size, 0, "Window size must be greater than 0");
-        }
-
-        // Try to get the block, then the ordered window, then the first block's parent ID
-        let block = self
-            .get_block(&block_to_commit_id)
-            .expect("Block not found");
-        let ordered_block_window = self
-            .get_ordered_block_window(block.block(), window_size)
-            .expect("Ordered block window not found");
-        let pipelined_blocks = ordered_block_window.pipelined_blocks();
-
-        // If the first block is None, it falls back on the current block as the window root
-        let window_root_block = pipelined_blocks.first().unwrap_or(&block);
-        window_root_block.id()
-    }
+    // /// `window_root` is the first block in the [OrderedBlockWindow](OrderedBlockWindow)
+    // ///
+    // /// ```text
+    // ///                 block_window
+    // ///                       ↓
+    // ///              ┌──────────────────┐
+    // ///  Genesis ──> │ A1 ──> A2 ──> A3 │ ──> A4
+    // ///              └──────────────────┘
+    // ///                 ↑                      ↑
+    // ///            window_root          block_to_commit
+    // /// ```
+    // pub(super) fn find_window_root(
+    //     &self,
+    //     block_to_commit_id: HashValue,
+    //     window_size: Option<u64>,
+    // ) -> HashValue {
+    //     // Window Size is None only if execution pool is off
+    //     if let Some(window_size) = window_size {
+    //         assert_ne!(window_size, 0, "Window size must be greater than 0");
+    //     }
+    //
+    //     // Try to get the block, then the ordered window, then the first block's parent ID
+    //     let block = self
+    //         .get_block(&block_to_commit_id)
+    //         .expect("Block not found");
+    //     let ordered_block_window = self
+    //         .get_ordered_block_window(block.block(), window_size)
+    //         .expect("Ordered block window not found");
+    //     let pipelined_blocks = ordered_block_window.pipelined_blocks();
+    //
+    //     // If the first block is None, it falls back on the current block as the window root
+    //     let window_root_block = pipelined_blocks.first().unwrap_or(&block);
+    //     window_root_block.id()
+    // }
 
     /// Process the data returned by the prune_tree, they're separated because caller might
     /// be interested in doing extra work e.g. delete from persistent storage.

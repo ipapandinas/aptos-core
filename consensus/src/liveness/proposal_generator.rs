@@ -26,7 +26,6 @@ use aptos_consensus_types::{
     block::Block,
     block_data::BlockData,
     common::{Author, Payload, PayloadFilter, Round},
-    opt_block_data::OptBlockData,
     payload_pull_params::{OptQSPayloadPullParams, PayloadPullParameters},
     pipelined_block::ExecutionSummary,
     quorum_cert::QuorumCert,
@@ -35,9 +34,7 @@ use aptos_consensus_types::{
 use aptos_crypto::{hash::CryptoHash, HashValue};
 use aptos_infallible::Mutex;
 use aptos_logger::{error, sample, sample::SampleRate, warn};
-use aptos_types::{
-    block_info::BlockInfo, on_chain_config::ValidatorTxnConfig, validator_txn::ValidatorTransaction,
-};
+use aptos_types::{on_chain_config::ValidatorTxnConfig, validator_txn::ValidatorTransaction,};
 use aptos_validator_transaction_pool as vtxn_pool;
 use itertools::Itertools;
 use std::{
@@ -673,57 +670,6 @@ impl ProposalGenerator {
             payload = payload.transform_to_quorum_store_v2(None, block_gas_limit_override);
         }
         Ok((validator_txns, payload, timestamp.as_micros() as u64))
-    }
-
-    pub async fn generate_opt_proposal(
-        &self,
-        epoch: u64,
-        round: Round,
-        parent: BlockInfo,
-        grandparent_qc: QuorumCert,
-        proposer_election: Arc<dyn ProposerElection + Send + Sync>,
-    ) -> anyhow::Result<OptBlockData> {
-        let maybe_optqs_payload_pull_params = self.opt_qs_payload_param_provider.get_params();
-
-        let hqc = self.ensure_highest_quorum_cert(round)?;
-
-        ensure!(
-            hqc.certified_block().round() + 2 == round,
-            "[OptProposal] Given round {} is not equal to hqc round {} + 2, should generate regular proposal instead of optimistic",
-            round,
-            hqc.certified_block().round()
-        );
-
-        let (validator_txns, payload, timestamp) = if hqc.certified_block().has_reconfiguration() {
-            bail!("[OptProposal] HQC has reconfiguration!");
-        } else {
-            self.generate_proposal_inner(
-                round,
-                parent.id(),
-                proposer_election,
-                maybe_optqs_payload_pull_params,
-            )
-            .await?
-        };
-
-        let validator_txns = if self.vtxn_config.enabled() {
-            validator_txns
-        } else {
-            vec![]
-        };
-
-        let block = OptBlockData::new(
-            validator_txns,
-            payload,
-            self.author,
-            epoch,
-            round,
-            timestamp,
-            parent,
-            grandparent_qc,
-        );
-
-        Ok(block)
     }
 
     async fn calculate_max_block_sizes(

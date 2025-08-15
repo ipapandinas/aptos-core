@@ -2,7 +2,6 @@
 // Parts of the project are originally copyright © Meta Platforms, Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::counters;
 use aptos_logger::prelude::*;
 use async_trait::async_trait;
 use futures::{
@@ -40,7 +39,6 @@ pub trait TimeService: Send + Sync {
     async fn wait_until(&self, t: Duration) {
         while let Some(mut wait_duration) = t.checked_sub(self.get_current_timestamp()) {
             wait_duration += Duration::from_millis(1);
-            counters::WAIT_DURATION_S.observe_duration(wait_duration);
             self.sleep(wait_duration).await;
         }
     }

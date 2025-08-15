@@ -893,9 +893,6 @@ impl<P: OnChainConfigProvider> EpochManager<P> {
             Some(&counters::ROUND_MANAGER_CHANNEL_MSGS),
         );
 
-        let (opt_proposal_loopback_tx, opt_proposal_loopback_rx) =
-            aptos_channels::new_unbounded(&counters::OP_COUNTERS.gauge("opt_proposal_queue"));
-
         self.round_manager_tx = Some(round_manager_tx.clone());
         self.buffered_proposal_tx = Some(buffered_proposal_tx.clone());
         let max_blocks_allowed = self
@@ -919,7 +916,6 @@ impl<P: OnChainConfigProvider> EpochManager<P> {
             onchain_jwk_consensus_config,
             fast_rand_config,
             failures_tracker,
-            opt_proposal_loopback_tx,
         );
 
         round_manager.init(last_vote).await;
@@ -929,7 +925,6 @@ impl<P: OnChainConfigProvider> EpochManager<P> {
         tokio::spawn(round_manager.start(
             round_manager_rx,
             buffered_proposal_rx,
-            opt_proposal_loopback_rx,
             close_rx,
         ));
 
@@ -1338,24 +1333,6 @@ impl<P: OnChainConfigProvider> EpochManager<P> {
                 BlockStage::EPOCH_MANAGER_RECEIVED,
             );
         }
-        if let ConsensusMsg::OptProposalMsg(proposal) = &consensus_msg {
-            if !self.config.enable_optimistic_proposal_rx {
-                bail!(
-                    "Unexpected OptProposalMsg. Feature is disabled. Author: {}, Epoch: {}, Round: {}",
-                    proposal.block_data().author(),
-                    proposal.epoch(),
-                    proposal.round()
-                )
-            }
-            observe_block(
-                proposal.timestamp_usecs(),
-                BlockStage::EPOCH_MANAGER_RECEIVED,
-            );
-            observe_block(
-                proposal.timestamp_usecs(),
-                BlockStage::EPOCH_MANAGER_RECEIVED_OPT_PROPOSAL,
-            );
-        }
         // we can't verify signatures from a different epoch
         let maybe_unverified_event = self.check_epoch(peer_id, consensus_msg).await?;
 
@@ -1429,7 +1406,6 @@ impl<P: OnChainConfigProvider> EpochManager<P> {
     ) -> anyhow::Result<Option<UnverifiedEvent>> {
         match msg {
             ConsensusMsg::ProposalMsg(_)
-            | ConsensusMsg::OptProposalMsg(_)
             | ConsensusMsg::SyncInfo(_)
             | ConsensusMsg::VoteMsg(_)
             | ConsensusMsg::RoundTimeoutMsg(_)
@@ -1542,16 +1518,6 @@ impl<P: OnChainConfigProvider> EpochManager<P> {
                 BlockStage::EPOCH_MANAGER_VERIFIED,
             );
         }
-        if let VerifiedEvent::OptProposalMsg(proposal) = &event {
-            observe_block(
-                proposal.timestamp_usecs(),
-                BlockStage::EPOCH_MANAGER_VERIFIED,
-            );
-            observe_block(
-                proposal.timestamp_usecs(),
-                BlockStage::EPOCH_MANAGER_VERIFIED_OPT_PROPOSAL,
-            );
-        }
         if let Err(e) = match event {
             quorum_store_event @ (VerifiedEvent::SignedBatchInfo(_)
             | VerifiedEvent::ProofOfStoreMsg(_)
@@ -1572,18 +1538,6 @@ impl<P: OnChainConfigProvider> EpochManager<P> {
                 }
 
                 Self::forward_event_to(buffered_proposal_tx, peer_id, proposal_event)
-                    .context("proposal precheck sender")
-            },
-            opt_proposal_event @ VerifiedEvent::OptProposalMsg(_) => {
-                if let VerifiedEvent::OptProposalMsg(p) = &opt_proposal_event {
-                    payload_manager.prefetch_payload_data(
-                        p.block_data().payload(),
-                        p.proposer(),
-                        p.timestamp_usecs(),
-                    );
-                }
-
-                Self::forward_event_to(buffered_proposal_tx, peer_id, opt_proposal_event)
                     .context("proposal precheck sender")
             },
             round_manager_event => Self::forward_event_to(

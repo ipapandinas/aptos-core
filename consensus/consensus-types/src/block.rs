@@ -5,7 +5,6 @@
 use crate::{
     block_data::{BlockData, BlockType},
     common::{Author, Payload, Round},
-    opt_block_data::OptBlockData,
     quorum_cert::QuorumCert,
 };
 use anyhow::{bail, ensure, format_err, Result};
@@ -391,14 +390,14 @@ impl Block {
         }
     }
 
-    pub fn new_from_opt(opt_block_data: OptBlockData, quorum_cert: QuorumCert) -> Self {
-        let block_data = BlockData::new_from_opt(opt_block_data, quorum_cert);
-        Block {
-            id: block_data.hash(),
-            block_data,
-            signature: None,
-        }
-    }
+    // pub fn new_from_opt(opt_block_data: OptBlockData, quorum_cert: QuorumCert) -> Self {
+    //     let block_data = BlockData::new_from_opt(opt_block_data, quorum_cert);
+    //     Block {
+    //         id: block_data.hash(),
+    //         block_data,
+    //         signature: None,
+    //     }
+    // }
 
     pub fn validator_txns(&self) -> Option<&Vec<ValidatorTransaction>> {
         self.block_data.validator_txns()

@@ -4,7 +4,6 @@
 
 use crate::{
     common::{Author, Payload, Round},
-    opt_block_data::OptBlockData,
     proposal_ext::{OptBlockBody, ProposalExt},
     quorum_cert::QuorumCert,
     vote_data::VoteData,
@@ -397,25 +396,6 @@ impl BlockData {
                 author,
                 failed_authors,
             }),
-        }
-    }
-
-    /// Returns an instance of BlockData by converting the OptBlockData to BlockData
-    /// and adding QC and failed_authors
-    pub fn new_from_opt(opt_block_data: OptBlockData, quorum_cert: QuorumCert) -> Self {
-        let OptBlockData {
-            epoch,
-            round,
-            timestamp_usecs,
-            block_body: proposal_body,
-            ..
-        } = opt_block_data;
-        Self {
-            epoch,
-            round,
-            timestamp_usecs,
-            quorum_cert,
-            block_type: BlockType::OptimisticProposal(proposal_body),
         }
     }
 

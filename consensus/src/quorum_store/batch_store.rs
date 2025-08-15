@@ -345,39 +345,6 @@ impl BatchStore {
         );
     }
 
-    // pub(crate) for testing
-    #[allow(clippy::unwrap_used)]
-    pub(crate) fn clear_expired_payload(&self, certified_time: u64) -> Vec<HashValue> {
-        // To help slow nodes catch up via execution without going to state sync we keep the blocks for 60 extra seconds
-        // after the expiration time. This will help remote peers fetch batches that just expired but are within their
-        // execution window.
-        let expiration_time = certified_time.saturating_sub(self._expiration_buffer_usecs);
-        let expired_digests = self.expirations.lock().expire(expiration_time);
-        let mut ret = Vec::new();
-        for h in expired_digests {
-            let removed_value = match self.db_cache.entry(h) {
-                Occupied(entry) => {
-                    // We need to check up-to-date expiration again because receiving the same
-                    // digest with a higher expiration would update the persisted value and
-                    // effectively extend the expiration.
-                    if entry.get().expiration() <= expiration_time {
-                        self.persist_subscribers.remove(entry.get().digest());
-                        Some(entry.remove())
-                    } else {
-                        None
-                    }
-                },
-                Vacant(_) => unreachable!("Expired entry not in cache"),
-            };
-            // No longer holding the lock on db_cache entry.
-            if let Some(value) = removed_value {
-                self.free_quota(value);
-                ret.push(h);
-            }
-        }
-        ret
-    }
-
     fn generate_signed_batch_info(
         &self,
         batch_info: BatchInfo,
@@ -410,17 +377,6 @@ impl BatchStore {
                 debug!("QS: failed to store to cache {:?}", e);
                 None
             },
-        }
-    }
-
-    pub fn update_certified_timestamp(&self, certified_time: u64) {
-        trace!("QS: batch reader updating time {:?}", certified_time);
-        self.last_certified_time
-            .fetch_max(certified_time, Ordering::SeqCst);
-
-        let expired_keys = self.clear_expired_payload(certified_time);
-        if let Err(e) = self.db.delete_batches(expired_keys) {
-            debug!("Error deleting batches: {:?}", e)
         }
     }
 

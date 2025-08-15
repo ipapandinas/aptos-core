@@ -3,5 +3,5 @@
 
 #![allow(dead_code)]
 
-pub mod dkg;
+// pub mod dkg;
 pub mod rand_gen;

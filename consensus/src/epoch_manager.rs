@@ -44,10 +44,6 @@ use crate::{
         quorum_store_coordinator::CoordinatorCommand,
         quorum_store_db::QuorumStoreStorage,
     },
-    rand::rand_gen::{
-        storage::interface::RandStorage,
-        types::{AugmentedData, RandConfig},
-    },
     recovery_manager::RecoveryManager,
     round_manager::{RoundManager, UnverifiedEvent, VerifiedEvent},
     util::time_service::TimeService,
@@ -67,11 +63,6 @@ use aptos_consensus_types::{
     utils::PayloadTxnsSize,
 };
 use aptos_crypto::bls12381::PrivateKey;
-use aptos_dkg::{
-    pvss::{traits::Transcript, Player},
-    weighted_vuf::traits::WeightedVUF,
-};
-use aptos_event_notifications::ReconfigNotificationListener;
 use aptos_infallible::{duration_since_epoch, Mutex};
 use aptos_logger::prelude::*;
 use aptos_network::{application::interface::NetworkClient, protocols::network::Event};
@@ -80,17 +71,12 @@ use aptos_safety_rules::{
 };
 use aptos_types::{
     account_address::AccountAddress,
-    dkg::{real_dkg::maybe_dk_from_bls_sk, DKGState, DKGTrait, DefaultDKG},
     epoch_change::EpochChangeProof,
     epoch_state::EpochState,
-    jwks::SupportedOIDCProviders,
     on_chain_config::{
-        Features, LeaderReputationType, OnChainConfigPayload, OnChainConfigProvider,
-        OnChainConsensusConfig, OnChainExecutionConfig, OnChainJWKConsensusConfig,
-        OnChainRandomnessConfig, ProposerElectionType, RandomnessConfigMoveStruct,
-        RandomnessConfigSeqNum, ValidatorSet,
+        LeaderReputationType,
+        OnChainConsensusConfig, ProposerElectionType, ValidatorSet,
     },
-    randomness::{RandKeys, WvufPP, WVUF},
     validator_verifier::ValidatorVerifier,
 };
 use aptos_validator_transaction_pool::VTxnPoolState;
@@ -101,7 +87,6 @@ use futures::{
 };
 use itertools::Itertools;
 use mini_moka::sync::Cache;
-use rand::{prelude::StdRng, thread_rng, SeedableRng};
 use std::{
     cmp::Ordering,
     collections::HashMap,
@@ -128,10 +113,9 @@ pub enum LivenessStorageData {
 
 // Manager the components that shared across epoch and spawn per-epoch RoundManager with
 // epoch-specific input.
-pub struct EpochManager<P: OnChainConfigProvider> {
+pub struct EpochManager {
     author: Author,
     config: ConsensusConfig,
-    randomness_override_seq_num: u64,
     time_service: Arc<dyn TimeService>,
     self_sender: aptos_channels::UnboundedSender<Event<ConsensusMsg>>,
     network_sender: ConsensusNetworkClient<NetworkClient<ConsensusMsg>>,
@@ -142,7 +126,6 @@ pub struct EpochManager<P: OnChainConfigProvider> {
     storage: Arc<dyn PersistentLivenessStorage>,
     safety_rules_manager: SafetyRulesManager,
     vtxn_pool: VTxnPoolState,
-    reconfig_events: ReconfigNotificationListener<P>,
     // channels to rand manager
     rand_manager_msg_tx: Option<aptos_channel::Sender<AccountAddress, IncomingRandGenRequest>>,
     // channels to round manager
@@ -167,7 +150,6 @@ pub struct EpochManager<P: OnChainConfigProvider> {
     dag_shutdown_tx: Option<oneshot::Sender<oneshot::Sender<()>>>,
     dag_config: DagConsensusConfig,
     payload_manager: Arc<dyn TPayloadManager>,
-    rand_storage: Arc<dyn RandStorage<AugmentedData>>,
     proof_cache: ProofCache,
     pending_blocks: Arc<Mutex<PendingBlocks>>,
     key_storage: PersistentSafetyStorage,
@@ -176,7 +158,7 @@ pub struct EpochManager<P: OnChainConfigProvider> {
     quorum_store_txn_filter_config: BatchTransactionFilterConfig,
 }
 
-impl<P: OnChainConfigProvider> EpochManager<P> {
+impl EpochManager {
     #[allow(clippy::too_many_arguments, clippy::unwrap_used)]
     pub(crate) fn new(
         node_config: &NodeConfig,
@@ -188,10 +170,8 @@ impl<P: OnChainConfigProvider> EpochManager<P> {
         execution_client: Arc<dyn TExecutionClient>,
         storage: Arc<dyn PersistentLivenessStorage>,
         quorum_store_storage: Arc<dyn QuorumStoreStorage>,
-        reconfig_events: ReconfigNotificationListener<P>,
         bounded_executor: BoundedExecutor,
         vtxn_pool: VTxnPoolState,
-        rand_storage: Arc<dyn RandStorage<AugmentedData>>,
     ) -> Self {
         let author = node_config.validator_network.as_ref().unwrap().peer_id();
         let config = node_config.consensus.clone();
@@ -206,7 +186,6 @@ impl<P: OnChainConfigProvider> EpochManager<P> {
         Self {
             author,
             config,
-            randomness_override_seq_num: node_config.randomness_override_seq_num,
             time_service,
             self_sender,
             network_sender,
@@ -218,7 +197,6 @@ impl<P: OnChainConfigProvider> EpochManager<P> {
             storage,
             safety_rules_manager,
             vtxn_pool,
-            reconfig_events,
             rand_manager_msg_tx: None,
             round_manager_tx: None,
             round_manager_close_tx: None,
@@ -235,7 +213,6 @@ impl<P: OnChainConfigProvider> EpochManager<P> {
             dag_shutdown_tx: None,
             dag_config,
             payload_manager: Arc::new(DirectMempoolPayloadManager::new()),
-            rand_storage,
             proof_cache: Cache::builder()
                 .max_capacity(node_config.consensus.proof_cache_capacity)
                 .initial_capacity(1_000)
@@ -552,7 +529,6 @@ impl<P: OnChainConfigProvider> EpochManager<P> {
             ))
             .expect("Failed to sync to new epoch");
 
-        monitor!("reconfig", self.await_reconfig_notification().await);
         Ok(())
     }
 
@@ -756,15 +732,9 @@ impl<P: OnChainConfigProvider> EpochManager<P> {
         recovery_data: RecoveryData,
         epoch_state: Arc<EpochState>,
         onchain_consensus_config: OnChainConsensusConfig,
-        onchain_execution_config: OnChainExecutionConfig,
-        onchain_randomness_config: OnChainRandomnessConfig,
-        onchain_jwk_consensus_config: OnChainJWKConsensusConfig,
         network_sender: Arc<NetworkSender>,
         payload_client: Arc<dyn PayloadClient>,
         payload_manager: Arc<dyn TPayloadManager>,
-        _rand_config: Option<RandConfig>,
-        fast_rand_config: Option<RandConfig>,
-        _rand_msg_rx: aptos_channel::Receiver<AccountAddress, IncomingRandGenRequest>,
     ) {
         let epoch = epoch_state.epoch;
         info!(
@@ -868,10 +838,7 @@ impl<P: OnChainConfigProvider> EpochManager<P> {
             onchain_consensus_config.max_failed_authors_to_store(),
             self.config
                 .min_max_txns_in_block_after_filtering_from_backpressure,
-            onchain_execution_config
-                .block_executor_onchain_config()
-                .block_gas_limit_type
-                .block_gas_limit(),
+            None,
             pipeline_backpressure_config,
             chain_health_backoff_config,
             self.quorum_store_enabled,
@@ -912,9 +879,6 @@ impl<P: OnChainConfigProvider> EpochManager<P> {
             buffered_proposal_tx,
             self.consensus_txn_filter_config.clone(),
             self.config.clone(),
-            onchain_randomness_config,
-            onchain_jwk_consensus_config,
-            fast_rand_config,
             failures_tracker,
         );
 
@@ -949,210 +913,16 @@ impl<P: OnChainConfigProvider> EpochManager<P> {
         )
     }
 
-    fn try_get_rand_config_for_new_epoch(
-        &self,
-        consensus_key: Arc<PrivateKey>,
-        new_epoch_state: &EpochState,
-        onchain_randomness_config: &OnChainRandomnessConfig,
-        maybe_dkg_state: anyhow::Result<DKGState>,
-        consensus_config: &OnChainConsensusConfig,
-    ) -> Result<(RandConfig, Option<RandConfig>), NoRandomnessReason> {
-        if !consensus_config.is_vtxn_enabled() {
-            return Err(NoRandomnessReason::VTxnDisabled);
-        }
-        if !onchain_randomness_config.randomness_enabled() {
-            return Err(NoRandomnessReason::FeatureDisabled);
-        }
-        let new_epoch = new_epoch_state.epoch;
-
-        let dkg_state = maybe_dkg_state.map_err(NoRandomnessReason::DKGStateResourceMissing)?;
-        let dkg_session = dkg_state
-            .last_completed
-            .ok_or_else(|| NoRandomnessReason::DKGCompletedSessionResourceMissing)?;
-        if dkg_session.metadata.dealer_epoch + 1 != new_epoch_state.epoch {
-            return Err(NoRandomnessReason::CompletedSessionTooOld);
-        }
-        let dkg_pub_params = DefaultDKG::new_public_params(&dkg_session.metadata);
-        let my_index = new_epoch_state
-            .verifier
-            .address_to_validator_index()
-            .get(&self.author)
-            .copied()
-            .ok_or_else(|| NoRandomnessReason::NotInValidatorSet)?;
-
-        let dkg_decrypt_key = maybe_dk_from_bls_sk(consensus_key.as_ref())
-            .map_err(NoRandomnessReason::ErrConvertingConsensusKeyToDecryptionKey)?;
-        let transcript = bcs::from_bytes::<<DefaultDKG as DKGTrait>::Transcript>(
-            dkg_session.transcript.as_slice(),
-        )
-        .map_err(NoRandomnessReason::TranscriptDeserializationError)?;
-
-        let vuf_pp = WvufPP::from(&dkg_pub_params.pvss_config.pp);
-
-        // No need to verify the transcript.
-
-        // keys for randomness generation
-        let (sk, pk) = DefaultDKG::decrypt_secret_share_from_transcript(
-            &dkg_pub_params,
-            &transcript,
-            my_index as u64,
-            &dkg_decrypt_key,
-        )
-        .map_err(NoRandomnessReason::SecretShareDecryptionFailed)?;
-
-        let fast_randomness_is_enabled = onchain_randomness_config.fast_randomness_enabled()
-            && sk.fast.is_some()
-            && pk.fast.is_some()
-            && transcript.fast.is_some()
-            && dkg_pub_params.pvss_config.fast_wconfig.is_some();
-
-        let pk_shares = (0..new_epoch_state.verifier.len())
-            .map(|id| {
-                transcript
-                    .main
-                    .get_public_key_share(&dkg_pub_params.pvss_config.wconfig, &Player { id })
-            })
-            .collect::<Vec<_>>();
-
-        // Recover existing augmented key pair or generate a new one
-        let (augmented_key_pair, fast_augmented_key_pair) = if let Some((_, key_pair)) = self
-            .rand_storage
-            .get_key_pair_bytes()
-            .map_err(NoRandomnessReason::RandDbNotAvailable)?
-            .filter(|(epoch, _)| *epoch == new_epoch)
-        {
-            info!(epoch = new_epoch, "Recovering existing augmented key");
-            bcs::from_bytes(&key_pair).map_err(NoRandomnessReason::KeyPairDeserializationError)?
-        } else {
-            info!(
-                epoch = new_epoch_state.epoch,
-                "Generating a new augmented key"
-            );
-            let mut rng =
-                StdRng::from_rng(thread_rng()).map_err(NoRandomnessReason::RngCreationError)?;
-            let augmented_key_pair = WVUF::augment_key_pair(&vuf_pp, sk.main, pk.main, &mut rng);
-            let fast_augmented_key_pair = if fast_randomness_is_enabled {
-                if let (Some(sk), Some(pk)) = (sk.fast, pk.fast) {
-                    Some(WVUF::augment_key_pair(&vuf_pp, sk, pk, &mut rng))
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-            self.rand_storage
-                .save_key_pair_bytes(
-                    new_epoch,
-                    bcs::to_bytes(&(augmented_key_pair.clone(), fast_augmented_key_pair.clone()))
-                        .map_err(NoRandomnessReason::KeyPairSerializationError)?,
-                )
-                .map_err(NoRandomnessReason::KeyPairPersistError)?;
-            (augmented_key_pair, fast_augmented_key_pair)
-        };
-
-        let (ask, apk) = augmented_key_pair;
-
-        let keys = RandKeys::new(ask, apk, pk_shares, new_epoch_state.verifier.len());
-
-        let rand_config = RandConfig::new(
-            self.author,
-            new_epoch,
-            new_epoch_state.verifier.clone(),
-            vuf_pp.clone(),
-            keys,
-            dkg_pub_params.pvss_config.wconfig.clone(),
-        );
-
-        let fast_rand_config = if let (Some((ask, apk)), Some(trx), Some(wconfig)) = (
-            fast_augmented_key_pair,
-            transcript.fast.as_ref(),
-            dkg_pub_params.pvss_config.fast_wconfig.as_ref(),
-        ) {
-            let pk_shares = (0..new_epoch_state.verifier.len())
-                .map(|id| trx.get_public_key_share(wconfig, &Player { id }))
-                .collect::<Vec<_>>();
-
-            let fast_keys = RandKeys::new(ask, apk, pk_shares, new_epoch_state.verifier.len());
-            let fast_wconfig = wconfig.clone();
-
-            Some(RandConfig::new(
-                self.author,
-                new_epoch,
-                new_epoch_state.verifier.clone(),
-                vuf_pp,
-                fast_keys,
-                fast_wconfig,
-            ))
-        } else {
-            None
-        };
-
-        Ok((rand_config, fast_rand_config))
-    }
-
-    async fn start_new_epoch(&mut self, payload: OnChainConfigPayload<P>) {
-        let validator_set: ValidatorSet = payload
-            .get()
-            .expect("failed to get ValidatorSet from payload");
-        let mut verifier: ValidatorVerifier = (&validator_set).into();
-        verifier.set_optimistic_sig_verification_flag(self.config.optimistic_sig_verification);
-
+    async fn start_new_epoch(&mut self, validator_set: ValidatorSet) {
+        let verifier: ValidatorVerifier = (&validator_set).into();
         let epoch_state = Arc::new(EpochState {
-            epoch: payload.epoch(),
+            epoch: 1,
             verifier: verifier.into(),
         });
 
         self.epoch_state = Some(epoch_state.clone());
 
-        let onchain_consensus_config: anyhow::Result<OnChainConsensusConfig> = payload.get();
-        let onchain_execution_config: anyhow::Result<OnChainExecutionConfig> = payload.get();
-        let onchain_randomness_config_seq_num: anyhow::Result<RandomnessConfigSeqNum> =
-            payload.get();
-        let randomness_config_move_struct: anyhow::Result<RandomnessConfigMoveStruct> =
-            payload.get();
-        let onchain_jwk_consensus_config: anyhow::Result<OnChainJWKConsensusConfig> = payload.get();
-        let dkg_state = payload.get::<DKGState>();
-
-        if let Err(error) = &onchain_consensus_config {
-            warn!("Failed to read on-chain consensus config {}", error);
-        }
-
-        if let Err(error) = &onchain_execution_config {
-            warn!("Failed to read on-chain execution config {}", error);
-        }
-
-        if let Err(error) = &randomness_config_move_struct {
-            warn!("Failed to read on-chain randomness config {}", error);
-        }
-
-        self.epoch_state = Some(epoch_state.clone());
-
-        let consensus_config = onchain_consensus_config.unwrap_or_default();
-        let execution_config = onchain_execution_config
-            .unwrap_or_else(|_| OnChainExecutionConfig::default_if_missing());
-        let onchain_randomness_config_seq_num = onchain_randomness_config_seq_num
-            .unwrap_or_else(|_| RandomnessConfigSeqNum::default_if_missing());
-
-        info!(
-            epoch = epoch_state.epoch,
-            local = self.randomness_override_seq_num,
-            onchain = onchain_randomness_config_seq_num.seq_num,
-            "Checking randomness config override."
-        );
-        if self.randomness_override_seq_num > onchain_randomness_config_seq_num.seq_num {
-            warn!("Randomness will be force-disabled by local config!");
-        }
-
-        let onchain_randomness_config = OnChainRandomnessConfig::from_configs(
-            self.randomness_override_seq_num,
-            onchain_randomness_config_seq_num.seq_num,
-            randomness_config_move_struct.ok(),
-        );
-
-        let jwk_consensus_config = onchain_jwk_consensus_config.unwrap_or_else(|_| {
-            // `jwk_consensus_config` not yet initialized, falling back to the old configs.
-            Self::equivalent_jwk_consensus_config_from_deprecated_resources(&payload)
-        });
+        let consensus_config = OnChainConsensusConfig::default_for_genesis();
 
         let loaded_consensus_key = match self.load_consensus_key(&epoch_state.verifier) {
             Ok(k) => Arc::new(k),
@@ -1160,39 +930,6 @@ impl<P: OnChainConfigProvider> EpochManager<P> {
                 panic!("load_consensus_key failed: {e}");
             },
         };
-
-        let rand_configs = self.try_get_rand_config_for_new_epoch(
-            loaded_consensus_key.clone(),
-            &epoch_state,
-            &onchain_randomness_config,
-            dkg_state,
-            &consensus_config,
-        );
-
-        let (rand_config, fast_rand_config) = match rand_configs {
-            Ok((rand_config, fast_rand_config)) => (Some(rand_config), fast_rand_config),
-            Err(reason) => {
-                if onchain_randomness_config.randomness_enabled() {
-                    if epoch_state.epoch > 2 {
-                        error!(
-                            "Failed to get randomness config for new epoch [{}]: {:?}",
-                            epoch_state.epoch, reason
-                        );
-                    } else {
-                        warn!(
-                            "Failed to get randomness config for new epoch [{}]: {:?}",
-                            epoch_state.epoch, reason
-                        );
-                    }
-                }
-                (None, None)
-            },
-        };
-
-        info!(
-            "[Randomness] start_new_epoch: epoch={}, rand_config={:?}, fast_rand_config={:?}",
-            epoch_state.epoch, rand_config, fast_rand_config
-        );
 
         let (network_sender, payload_client, payload_manager) = self
             .initialize_shared_component(
@@ -1202,27 +939,13 @@ impl<P: OnChainConfigProvider> EpochManager<P> {
             )
             .await;
 
-        let (rand_msg_tx, rand_msg_rx) = aptos_channel::new::<AccountAddress, IncomingRandGenRequest>(
-            QueueStyle::KLAST,
-            10,
-            None,
-        );
-
-        self.rand_manager_msg_tx = Some(rand_msg_tx);
-
         self.start_new_epoch_with_jolteon(
             loaded_consensus_key.clone(),
             epoch_state,
             consensus_config,
-            execution_config,
-            onchain_randomness_config,
-            jwk_consensus_config,
             network_sender,
             payload_client,
             payload_manager,
-            rand_config,
-            fast_rand_config,
-            rand_msg_rx,
         )
         .await
     }
@@ -1267,15 +990,9 @@ impl<P: OnChainConfigProvider> EpochManager<P> {
         consensus_key: Arc<PrivateKey>,
         epoch_state: Arc<EpochState>,
         consensus_config: OnChainConsensusConfig,
-        execution_config: OnChainExecutionConfig,
-        onchain_randomness_config: OnChainRandomnessConfig,
-        jwk_consensus_config: OnChainJWKConsensusConfig,
         network_sender: NetworkSender,
         payload_client: Arc<dyn PayloadClient>,
         payload_manager: Arc<dyn TPayloadManager>,
-        rand_config: Option<RandConfig>,
-        fast_rand_config: Option<RandConfig>,
-        rand_msg_rx: aptos_channel::Receiver<AccountAddress, IncomingRandGenRequest>,
     ) {
         match self.storage.start(
             consensus_config.order_vote_enabled(),
@@ -1288,15 +1005,9 @@ impl<P: OnChainConfigProvider> EpochManager<P> {
                     initial_data,
                     epoch_state,
                     consensus_config,
-                    execution_config,
-                    onchain_randomness_config,
-                    jwk_consensus_config,
                     Arc::new(network_sender),
                     payload_client,
                     payload_manager,
-                    rand_config,
-                    fast_rand_config,
-                    rand_msg_rx,
                 )
                 .await
             },
@@ -1645,23 +1356,14 @@ impl<P: OnChainConfigProvider> EpochManager<P> {
         }
     }
 
-    async fn await_reconfig_notification(&mut self) {
-        let reconfig_notification = self
-            .reconfig_events
-            .next()
-            .await
-            .expect("Reconfig sender dropped, unable to start new epoch");
-        self.start_new_epoch(reconfig_notification.on_chain_configs)
-            .await;
-    }
-
     pub async fn start(
         mut self,
         mut round_timeout_sender_rx: aptos_channels::Receiver<Round>,
         mut network_receivers: NetworkReceivers,
+        validator_set: ValidatorSet
     ) {
-        // initial start of the processor
-        self.await_reconfig_notification().await;
+        self.start_new_epoch(validator_set)
+            .await;
         loop {
             tokio::select! {
                 (peer, msg) = network_receivers.consensus_messages.select_next_some() => {
@@ -1693,15 +1395,6 @@ impl<P: OnChainConfigProvider> EpochManager<P> {
                 .gauge("time_since_epoch_ms")
                 .set(duration_since_epoch().as_millis() as i64);
         }
-    }
-
-    /// Before `JWKConsensusConfig` is initialized, convert from `Features` and `SupportedOIDCProviders` instead.
-    fn equivalent_jwk_consensus_config_from_deprecated_resources(
-        payload: &OnChainConfigPayload<P>,
-    ) -> OnChainJWKConsensusConfig {
-        let features = payload.get::<Features>().ok();
-        let oidc_providers = payload.get::<SupportedOIDCProviders>().ok();
-        OnChainJWKConsensusConfig::from((features, oidc_providers))
     }
 
     fn load_consensus_key(&self, vv: &ValidatorVerifier) -> anyhow::Result<PrivateKey> {

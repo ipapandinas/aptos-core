@@ -9,13 +9,11 @@ use crate::{
     network_interface::{ConsensusMsg, ConsensusNetworkClient},
     persistent_liveness_storage::StorageWriteProxy,
     quorum_store::quorum_store_db::QuorumStoreDB,
-    rand::rand_gen::storage::db::RandDb,
     util::time_service::ClockTimeService,
 };
 use aptos_bounded_executor::BoundedExecutor;
 use aptos_config::config::NodeConfig;
 use aptos_consensus_notifications::ConsensusNotificationSender;
-use aptos_event_notifications::{DbBackedOnChainConfig, ReconfigNotificationListener};
 use aptos_logger::prelude::*;
 use aptos_network::application::interface::{NetworkClient, NetworkServiceEvents};
 use aptos_storage_interface::DbReaderWriter;
@@ -24,6 +22,7 @@ use futures::channel::mpsc;
 use std::sync::Arc;
 use tokio::runtime::Runtime;
 use aptos_consensus_types::mempool::QuorumStoreRequest;
+use aptos_types::on_chain_config::ValidatorSet;
 use crate::execution_client::DummyExecutionClient;
 
 /// Helper function to start consensus based on configuration and return the runtime
@@ -35,7 +34,6 @@ pub fn start_consensus(
     _state_sync_notifier: Arc<dyn ConsensusNotificationSender>,
     consensus_to_mempool_sender: mpsc::Sender<QuorumStoreRequest>,
     aptos_db: DbReaderWriter,
-    reconfig_events: ReconfigNotificationListener<DbBackedOnChainConfig>,
     vtxn_pool: VTxnPoolState,
 ) -> (Runtime, Arc<StorageWriteProxy>, Arc<QuorumStoreDB>) {
     let runtime = aptos_runtimes::spawn_named_runtime("consensus".into(), None);
@@ -66,7 +64,6 @@ pub fn start_consensus(
         node_config.consensus.num_bounded_executor_tasks as usize,
         runtime.handle().clone(),
     );
-    let rand_storage = Arc::new(RandDb::new(node_config.storage.dir()));
 
     // let execution_client = Arc::new(ExecutionProxyClient::new(
     //     node_config.consensus.clone(),
@@ -92,16 +89,14 @@ pub fn start_consensus(
         execution_client,
         storage.clone(),
         quorum_store_db.clone(),
-        reconfig_events,
         bounded_executor,
         vtxn_pool,
-        rand_storage,
     );
 
     let (network_task, network_receiver) = NetworkTask::new(network_service_events, self_receiver);
 
     runtime.spawn(network_task.start());
-    runtime.spawn(epoch_mgr.start(timeout_receiver, network_receiver));
+    runtime.spawn(epoch_mgr.start(timeout_receiver, network_receiver, ValidatorSet::empty()));
 
     debug!("Consensus started.");
     (runtime, storage, quorum_store_db)

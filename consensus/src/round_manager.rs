@@ -30,8 +30,6 @@ use crate::{
     pending_votes::{VoteReceptionResult, VoteStatus},
     persistent_liveness_storage::PersistentLivenessStorage,
     quorum_store::types::BatchMsg,
-    rand::rand_gen::types::{FastShare, RandConfig, Share, TShare},
-    util::is_vtxn_expected,
 };
 use anyhow::{bail, ensure, Context};
 use aptos_channels::aptos_channel;
@@ -54,29 +52,25 @@ use aptos_consensus_types::{
     vote_msg::VoteMsg,
     wrapped_ledger_info::WrappedLedgerInfo,
 };
-use aptos_crypto::{hash::CryptoHash, HashValue};
+use aptos_crypto::hash::CryptoHash;
 use aptos_infallible::{checked, Mutex};
 use aptos_logger::prelude::*;
-#[cfg(test)]
-use aptos_safety_rules::ConsensusState;
 use aptos_safety_rules::TSafetyRules;
 use aptos_short_hex_str::AsShortHexStr;
 use aptos_types::{
     block_info::BlockInfo,
     epoch_state::EpochState,
     on_chain_config::{
-        OnChainConsensusConfig, OnChainJWKConsensusConfig, OnChainRandomnessConfig,
+        OnChainConsensusConfig,
         ValidatorTxnConfig,
     },
-    randomness::RandMetadata,
     validator_verifier::ValidatorVerifier,
     PeerId,
 };
 use fail::fail_point;
 use futures::{channel::oneshot, stream::FuturesUnordered, Future, FutureExt, StreamExt};
-use lru::LruCache;
 use serde::Serialize;
-use std::{mem::Discriminant, num::NonZeroUsize, pin::Pin, sync::Arc, time::Duration};
+use std::{mem::Discriminant, pin::Pin, sync::Arc, time::Duration};
 use tokio::{
     sync::oneshot as TokioOneshot,
     time::{sleep, Instant},
@@ -250,15 +244,8 @@ pub struct RoundManager {
     buffered_proposal_tx: aptos_channel::Sender<Author, VerifiedEvent>,
     block_txn_filter_config: BlockTransactionFilterConfig,
     local_config: ConsensusConfig,
-    randomness_config: OnChainRandomnessConfig,
-    jwk_consensus_config: OnChainJWKConsensusConfig,
-    fast_rand_config: Option<RandConfig>,
     // Stores the order votes from all the rounds above highest_ordered_round
     pending_order_votes: PendingOrderVotes,
-    // Round manager broadcasts fast shares when forming a QC or when receiving a proposal.
-    // To avoid duplicate broadcasts for the same block, we keep track of blocks for
-    // which we recently broadcasted fast shares.
-    blocks_with_broadcasted_fast_shares: LruCache<HashValue, ()>,
     futures: FuturesUnordered<
         Pin<Box<dyn Future<Output = (anyhow::Result<()>, Block, Instant)> + Send>>,
     >,
@@ -280,9 +267,6 @@ impl RoundManager {
         buffered_proposal_tx: aptos_channel::Sender<Author, VerifiedEvent>,
         block_txn_filter_config: BlockTransactionFilterConfig,
         local_config: ConsensusConfig,
-        randomness_config: OnChainRandomnessConfig,
-        jwk_consensus_config: OnChainJWKConsensusConfig,
-        fast_rand_config: Option<RandConfig>,
         proposal_status_tracker: Arc<dyn TPastProposalStatusTracker>,
     ) -> Self {
         // when decoupled execution is false,
@@ -309,13 +293,7 @@ impl RoundManager {
             buffered_proposal_tx,
             block_txn_filter_config,
             local_config,
-            randomness_config,
-            jwk_consensus_config,
-            fast_rand_config,
             pending_order_votes: PendingOrderVotes::new(),
-            blocks_with_broadcasted_fast_shares: LruCache::new(
-                NonZeroUsize::new(5).expect("LRU capacity should be non-zero."),
-            ),
             futures: FuturesUnordered::new(),
             proposal_status_tracker,
         }
@@ -867,11 +845,6 @@ impl RoundManager {
         if let Some(vtxns) = proposal.validator_txns() {
             for vtxn in vtxns {
                 let vtxn_type_name = vtxn.type_name();
-                ensure!(
-                    is_vtxn_expected(&self.randomness_config, &self.jwk_consensus_config, vtxn),
-                    "unexpected validator txn: {:?}",
-                    vtxn_type_name
-                );
                 vtxn.verify(self.epoch_state.verifier.as_ref())
                     .context(format!("{} verify failed", vtxn_type_name))?;
             }
@@ -1077,28 +1050,28 @@ impl RoundManager {
         });
     }
 
-    async fn broadcast_fast_shares(&mut self, block_info: &BlockInfo) {
+    async fn broadcast_fast_shares(&mut self, _block_info: &BlockInfo) {
         // generate and multicast randomness share for the fast path
-        if let Some(fast_config) = &self.fast_rand_config {
-            if !block_info.is_empty()
-                && !self
-                    .blocks_with_broadcasted_fast_shares
-                    .contains(&block_info.id())
-            {
-                let metadata = RandMetadata {
-                    epoch: block_info.epoch(),
-                    round: block_info.round(),
-                };
-                let self_share = Share::generate(fast_config, metadata);
-                let fast_share = FastShare::new(self_share);
-                info!(LogSchema::new(LogEvent::BroadcastRandShareFastPath)
-                    .epoch(fast_share.epoch())
-                    .round(fast_share.round()));
-                self.network.broadcast_fast_share(fast_share).await;
-                self.blocks_with_broadcasted_fast_shares
-                    .put(block_info.id(), ());
-            }
-        }
+        // if let Some(fast_config) = &self.fast_rand_config {
+        //     if !block_info.is_empty()
+        //         && !self
+        //             .blocks_with_broadcasted_fast_shares
+        //             .contains(&block_info.id())
+        //     {
+        //         let metadata = RandMetadata {
+        //             epoch: block_info.epoch(),
+        //             round: block_info.round(),
+        //         };
+        //         let self_share = Share::generate(fast_config, metadata);
+        //         let fast_share = FastShare::new(self_share);
+        //         info!(LogSchema::new(LogEvent::BroadcastRandShareFastPath)
+        //             .epoch(fast_share.epoch())
+        //             .round(fast_share.round()));
+        //         self.network.broadcast_fast_share(fast_share).await;
+        //         self.blocks_with_broadcasted_fast_shares
+        //             .put(block_info.id(), ());
+        //     }
+        // }
     }
 
     async fn create_vote(&mut self, proposal: Block) -> anyhow::Result<Vote> {
@@ -1687,17 +1660,6 @@ impl RoundManager {
         if let Err(e) = self.process_new_round_event(new_round_event).await {
             warn!(error = ?e, "[RoundManager] Error during start");
         }
-    }
-
-    /// Inspect the current consensus state.
-    #[cfg(test)]
-    pub fn consensus_state(&mut self) -> ConsensusState {
-        self.safety_rules.lock().consensus_state().unwrap()
-    }
-
-    #[cfg(test)]
-    pub fn set_safety_rules(&mut self, safety_rules: Arc<Mutex<MetricsSafetyRules>>) {
-        self.safety_rules = safety_rules
     }
 
     pub fn round_state(&self) -> &RoundState {

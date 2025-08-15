@@ -10,7 +10,6 @@ use crate::{
 };
 use aptos_consensus_types::{block::Block, pipelined_block::PipelinedBlock};
 use aptos_crypto::HashValue;
-use aptos_executor_types::{state_compute_result::StateComputeResult, ExecutorError};
 use aptos_logger::prelude::warn;
 use aptos_metrics_core::{
     exponential_buckets, op_counters::DurationHistogram, register_avg_counter, register_counter,
@@ -19,10 +18,9 @@ use aptos_metrics_core::{
     Counter, Gauge, GaugeVec, Histogram, HistogramVec, IntCounter, IntCounterVec, IntGauge,
     IntGaugeVec,
 };
-use aptos_types::transaction::TransactionStatus;
-use move_core_types::vm_status::DiscardedVMStatus;
 use once_cell::sync::Lazy;
 use std::sync::Arc;
+use aptos_consensus_types::common::ExecutorError;
 
 /// Transaction commit was successful
 pub const TXN_COMMIT_SUCCESS_LABEL: &str = "success";
@@ -1320,41 +1318,10 @@ pub fn update_counters_for_block(block: &Block) {
     quorum_store::counters::update_batch_stats(block);
 }
 
-pub fn update_counters_for_compute_result(compute_result: &StateComputeResult) {
-    let txn_status = compute_result.compute_status_for_input_txns();
-    LAST_COMMITTED_VERSION.set(compute_result.last_version_or_0() as i64);
-    NUM_TXNS_PER_BLOCK.observe(txn_status.len() as f64);
-    for status in txn_status.iter() {
-        let commit_status = match status {
-            TransactionStatus::Keep(_) => TXN_COMMIT_SUCCESS_LABEL,
-            TransactionStatus::Discard(reason) => {
-                if *reason == DiscardedVMStatus::SEQUENCE_NUMBER_TOO_NEW {
-                    TXN_COMMIT_RETRY_LABEL
-                } else if *reason == DiscardedVMStatus::SEQUENCE_NUMBER_TOO_OLD {
-                    TXN_COMMIT_FAILED_DUPLICATE_LABEL
-                } else if *reason == DiscardedVMStatus::TRANSACTION_EXPIRED {
-                    TXN_COMMIT_FAILED_EXPIRED_LABEL
-                } else if *reason == DiscardedVMStatus::NONCE_ALREADY_USED {
-                    TXN_COMMIT_FAILED_NONCE_ALREADY_USED_LABEL
-                } else if *reason == DiscardedVMStatus::TRANSACTION_EXPIRATION_TOO_FAR_IN_FUTURE {
-                    TXN_COMMIT_FAILED_TXN_EXPIRATION_TOO_FAR_IN_FUTURE_LABEL
-                } else {
-                    TXN_COMMIT_FAILED_LABEL
-                }
-            },
-            TransactionStatus::Retry => TXN_COMMIT_RETRY_LABEL,
-        };
-        COMMITTED_TXNS_COUNT
-            .with_label_values(&[commit_status])
-            .inc();
-    }
-}
-
 /// Update various counters for committed blocks
 pub fn update_counters_for_committed_blocks(blocks_to_commit: &[Arc<PipelinedBlock>]) {
     for block in blocks_to_commit {
         update_counters_for_block(block.block());
-        update_counters_for_compute_result(&block.compute_result());
     }
 }
 

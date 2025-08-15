@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use thiserror::Error;
+use aptos_consensus_types::common::ExecutorError;
 
 #[derive(Debug, Error)]
 #[error(transparent)]
@@ -24,8 +25,8 @@ pub struct StateSyncError {
     inner: anyhow::Error,
 }
 
-impl From<aptos_executor_types::ExecutorError> for StateSyncError {
-    fn from(e: aptos_executor_types::ExecutorError) -> Self {
+impl From<ExecutorError> for StateSyncError {
+    fn from(e: ExecutorError) -> Self {
         StateSyncError { inner: e.into() }
     }
 }
@@ -52,14 +53,14 @@ pub struct VerifyError {
 }
 
 pub fn error_kind(e: &anyhow::Error) -> &'static str {
-    if e.downcast_ref::<aptos_executor_types::ExecutorError>()
+    if e.downcast_ref::<ExecutorError>()
         .is_some()
     {
         return "Execution";
     }
     if let Some(e) = e.downcast_ref::<StateSyncError>() {
         if e.inner
-            .downcast_ref::<aptos_executor_types::ExecutorError>()
+            .downcast_ref::<ExecutorError>()
             .is_some()
         {
             return "Execution";

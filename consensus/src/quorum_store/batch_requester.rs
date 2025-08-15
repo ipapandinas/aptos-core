@@ -10,7 +10,6 @@ use crate::{
     },
 };
 use aptos_crypto::HashValue;
-use aptos_executor_types::*;
 use aptos_infallible::Mutex;
 use aptos_logger::prelude::*;
 use aptos_types::{transaction::SignedTransaction, validator_verifier::ValidatorVerifier, PeerId};
@@ -18,6 +17,7 @@ use futures::{stream::FuturesUnordered, StreamExt};
 use rand::Rng;
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use tokio::{sync::oneshot, time};
+use aptos_consensus_types::common::{ExecutorError, ExecutorResult};
 
 struct BatchRequesterState {
     signers: Arc<Mutex<BTreeSet<PeerId>>>,

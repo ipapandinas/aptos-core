@@ -936,7 +936,6 @@ dependencies = [
  "aptos-dkg",
  "aptos-enum-conversion-derive",
  "aptos-event-notifications",
- "aptos-executor-types",
  "aptos-experimental-runtimes",
  "aptos-fallible",
  "aptos-infallible",
@@ -1007,7 +1006,6 @@ dependencies = [
  "aptos-bitvec",
  "aptos-crypto",
  "aptos-crypto-derive",
- "aptos-executor-types",
  "aptos-infallible",
  "aptos-logger",
  "aptos-short-hex-str",
@@ -1025,6 +1023,7 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
+ "thiserror",
  "tokio",
 ]
 

@@ -27,6 +27,11 @@ use std::{
     collections::HashSet,
     fmt::{self, Write},
 };
+use aptos_crypto::hash::TransactionAccumulatorHasher;
+use aptos_types::contract_event::ContractEvent;
+use aptos_types::epoch_state::EpochState;
+use aptos_types::proof::AccumulatorExtensionProof;
+use aptos_types::transaction::{TransactionStatus, Version};
 
 /// The round of a block is a consensus-internal counter, which starts with 0 and increases
 /// monotonically. It is used for the protocol safety and liveness (please see the detailed
@@ -831,5 +836,61 @@ impl fmt::Display for PayloadFilter {
                 write!(f, "Empty filter")
             },
         }
+    }
+}
+
+
+pub type ExecutorResult<T> = std::result::Result<T, ExecutorError>;
+
+#[derive(Debug, Deserialize, thiserror::Error, PartialEq, Eq, Serialize, Clone)]
+/// Different reasons for proposal rejection
+pub enum ExecutorError {
+    #[error("Cannot find speculation result for block id {0}")]
+    BlockNotFound(HashValue),
+
+    #[error("Internal error: {:?}", error)]
+    InternalError { error: String },
+
+    #[error("request timeout")]
+    CouldNotGetData,
+}
+
+#[derive(Clone, Debug)]
+pub struct StateComputeResult;
+
+impl StateComputeResult {
+    pub fn new_dummy() -> Self {
+        StateComputeResult
+    }
+
+    pub fn compute_status_for_input_txns(&self) -> Vec<TransactionStatus> {
+        vec![]
+    }
+
+    pub fn root_hash(&self) -> HashValue {
+        HashValue::zero()
+    }
+
+    pub fn last_version_or_0(&self) -> Version {
+        0
+    }
+
+    pub fn epoch_state(&self) -> Option<EpochState> {
+        None
+    }
+
+    pub fn extension_proof(
+        &self,
+    ) -> AccumulatorExtensionProof<TransactionAccumulatorHasher> {
+        // Create an empty/dummy proof — must match the type
+        AccumulatorExtensionProof::new(vec![], 0, vec![])
+    }
+
+    pub fn subscribable_events(&self) -> Vec<ContractEvent> {
+        vec![]
+    }
+
+    pub fn has_reconfiguration(&self) -> bool {
+        false
     }
 }

@@ -452,17 +452,6 @@ impl RoundManager {
             proposer_election,
         )
         .await?;
-        #[cfg(feature = "failpoints")]
-        {
-            if Self::check_whether_to_inject_reconfiguration_error() {
-                Self::attempt_to_inject_reconfiguration_error(
-                    epoch_state,
-                    network.clone(),
-                    &proposal_msg,
-                )
-                .await?;
-            }
-        };
         network.broadcast_proposal(proposal_msg).await;
         counters::PROPOSALS_COUNT.inc();
         Ok(())
@@ -542,22 +531,6 @@ impl RoundManager {
             timeout_num_votes = timeout_num_votes,
             "Preparing new proposal",
         );
-    }
-
-    #[cfg(feature = "fuzzing")]
-    async fn generate_proposal_for_test(
-        &self,
-        new_round_event: NewRoundEvent,
-    ) -> anyhow::Result<ProposalMsg> {
-        Self::generate_proposal(
-            self.epoch_state.clone(),
-            new_round_event,
-            self.block_store.sync_info(),
-            self.proposal_generator.clone(),
-            self.safety_rules.clone(),
-            self.proposer_election.clone(),
-        )
-        .await
     }
 
     async fn generate_proposal(

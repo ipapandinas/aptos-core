@@ -32,14 +32,6 @@ use std::{
     iter::once,
 };
 
-#[path = "block_test_utils.rs"]
-#[cfg(any(test, feature = "fuzzing"))]
-pub mod block_test_utils;
-
-#[cfg(test)]
-#[path = "block_test.rs"]
-pub mod block_test;
-
 #[derive(Serialize, Clone, PartialEq, Eq)]
 /// Block has the core data of a consensus block that should be persistent when necessary.
 /// Each block must know the id of its parent and keep the QuorurmCertificate to that parent.

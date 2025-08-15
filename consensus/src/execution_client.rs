@@ -6,10 +6,10 @@ use anyhow::Result;
 use aptos_consensus_types::{
     pipelined_block::PipelinedBlock, wrapped_ledger_info::WrappedLedgerInfo,
 };
-use aptos_executor_types::ExecutorResult;
 use aptos_types::ledger_info::LedgerInfoWithSignatures;
 use async_trait::async_trait;
 use std::sync::Arc;
+use aptos_consensus_types::common::ExecutorResult;
 use move_core_types::account_address::AccountAddress;
 use crate::network::IncomingCommitRequest;
 

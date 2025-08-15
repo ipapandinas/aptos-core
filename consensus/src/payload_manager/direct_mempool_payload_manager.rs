@@ -8,9 +8,9 @@ use aptos_consensus_types::{
     block::Block,
     common::{Author, Payload},
 };
-use aptos_executor_types::*;
 use aptos_types::transaction::SignedTransaction;
 use async_trait::async_trait;
+use aptos_consensus_types::common::ExecutorResult;
 
 /// A payload manager that directly returns the transactions in a block's payload.
 pub struct DirectMempoolPayloadManager {}

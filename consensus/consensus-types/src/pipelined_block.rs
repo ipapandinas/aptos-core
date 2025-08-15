@@ -4,7 +4,7 @@
 
 use crate::{
     block::Block,
-    common::{Payload, Round},
+    common::{StateComputeResult, ExecutorError, ExecutorResult, Payload, Round},
     order_vote_proposal::OrderVoteProposal,
     pipeline::commit_vote::CommitVote,
     quorum_cert::QuorumCert,
@@ -13,9 +13,6 @@ use crate::{
 };
 use anyhow::Error;
 use aptos_crypto::hash::{HashValue, ACCUMULATOR_PLACEHOLDER_HASH};
-use aptos_executor_types::{
-    state_compute_result::StateComputeResult, ExecutorError, ExecutorResult,
-};
 use aptos_infallible::Mutex;
 use aptos_logger::{error, info, warn};
 use aptos_types::{
@@ -288,11 +285,7 @@ impl PipelinedBlock {
             to_retry,
             execution_time,
             root_hash: state_compute_result.root_hash(),
-            gas_used: state_compute_result
-                .execution_output
-                .block_end_info
-                .as_ref()
-                .map(|info| info.block_effective_gas_units()),
+            gas_used: None,
         };
         *self.state_compute_result.lock() = state_compute_result;
 

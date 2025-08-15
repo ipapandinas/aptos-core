@@ -29,10 +29,8 @@ use aptos_consensus_types::{
     wrapped_ledger_info::WrappedLedgerInfo,
 };
 use aptos_crypto::{hash::ACCUMULATOR_PLACEHOLDER_HASH, HashValue};
-use aptos_executor_types::state_compute_result::StateComputeResult;
 use aptos_infallible::{Mutex, RwLock};
 use aptos_logger::prelude::*;
-use aptos_types::proof::accumulator::InMemoryTransactionAccumulator;
 use futures::executor::block_on;
 #[cfg(any(test, feature = "fuzzing"))]
 use std::collections::VecDeque;
@@ -41,6 +39,7 @@ use std::sync::atomic::AtomicBool;
 #[cfg(any(test, feature = "fuzzing"))]
 use std::sync::atomic::Ordering;
 use std::{sync::Arc, time::Duration};
+use aptos_consensus_types::common::StateComputeResult;
 use crate::execution_client::TExecutionClient;
 
 #[path = "sync_manager.rs"]
@@ -194,13 +193,7 @@ impl BlockStore {
             root_metadata.accu_hash,
         );
 
-        let result = StateComputeResult::new_dummy_with_accumulator(Arc::new(
-            InMemoryTransactionAccumulator::new(
-                root_metadata.frozen_root_hashes,
-                root_metadata.num_leaves,
-            )
-            .expect("Failed to recover accumulator."),
-        ));
+        let result = StateComputeResult::new_dummy();
         assert_eq!(result.root_hash(), root_metadata.accu_hash);
 
         let window_root = match window_root_block {
@@ -784,18 +777,18 @@ impl BlockStore {
         self.inner.read().window_root()
     }
 
-    /// Retrieves the state of the `commit_root` and `window_root`
-    /// User can provide a `window_size` to override the `BlockStore::window_size`
-    pub(crate) fn get_roots(
-        &self,
-        block: &Block,
-        window_size: Option<u64>,
-    ) -> (Arc<PipelinedBlock>, Option<HashValue>) {
-        let block_store_inner_guard = self.inner.read();
-        let commit_root = block_store_inner_guard.commit_root();
-        let window_root =
-            block_store_inner_guard.find_window_root(block.id(), window_size.or(self.window_size));
-
-        (commit_root, Some(window_root))
-    }
+    // /// Retrieves the state of the `commit_root` and `window_root`
+    // /// User can provide a `window_size` to override the `BlockStore::window_size`
+    // pub(crate) fn get_roots(
+    //     &self,
+    //     block: &Block,
+    //     window_size: Option<u64>,
+    // ) -> (Arc<PipelinedBlock>, Option<HashValue>) {
+    //     let block_store_inner_guard = self.inner.read();
+    //     let commit_root = block_store_inner_guard.commit_root();
+    //     let window_root =
+    //         block_store_inner_guard.find_window_root(block.id(), window_size.or(self.window_size));
+    //
+    //     (commit_root, Some(window_root))
+    // }
 }

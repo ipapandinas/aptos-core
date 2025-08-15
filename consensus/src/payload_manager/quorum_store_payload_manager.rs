@@ -14,14 +14,13 @@ use aptos_consensus_types::{
     payload::{BatchPointer, TDataInfo},
     proof_of_store::BatchInfo,
 };
-use aptos_executor_types::*;
 use aptos_logger::prelude::*;
 use aptos_types::{transaction::SignedTransaction, PeerId};
 use async_trait::async_trait;
 use futures::future::Shared;
 use itertools::Itertools;
 use std::{collections::HashMap, future::Future, ops::Deref, pin::Pin, sync::Arc};
-
+use aptos_consensus_types::common::ExecutorResult;
 // pub trait TQuorumStoreCommitNotifier: Send + Sync {
 //     fn notify(&self, block_timestamp: u64, batches: Vec<BatchInfo>);
 // }

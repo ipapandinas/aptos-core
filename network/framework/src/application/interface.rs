@@ -227,11 +227,11 @@ impl<Message: NetworkMessageTrait> NetworkClientInterface<Message> for NetworkCl
         self.peers_and_metadata.clone()
     }
 
-    fn send_to_peer(&self, message: Message, peer: PeerNetworkId) -> Result<(), Error> {
-        let network_sender = self.get_sender_for_network_id(&peer.network_id())?;
+    fn send_to_peer(&self, _message: Message, _peer: PeerNetworkId) -> Result<(), Error> {
+        let network_sender = self.get_sender_for_network_id(&_peer.network_id())?;
         let direct_send_protocol_id = self
-            .get_preferred_protocol_for_peer(&peer, &self.direct_send_protocols_and_preferences)?;
-        Ok(network_sender.send_to(peer.peer_id(), direct_send_protocol_id, message)?)
+            .get_preferred_protocol_for_peer(&_peer, &self.direct_send_protocols_and_preferences)?;
+        Ok(network_sender.send_to(_peer.peer_id(), direct_send_protocol_id, _message)?)
     }
 
     fn send_to_peer_raw(&self, message: Bytes, peer: PeerNetworkId) -> Result<(), Error> {

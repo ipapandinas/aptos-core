@@ -19,7 +19,6 @@ use crate::{error::error_kind, monitor, network::{IncomingBatchRetrievalRequest,
     types::{Batch, BatchResponse},
 }, round_manager::VerifiedEvent, DbReader};
 use aptos_channels::{aptos_channel, message_queues::QueueStyle};
-use aptos_config::config::{BatchTransactionFilterConfig, QuorumStoreConfig};
 use aptos_consensus_types::{
     common::Author, proof_of_store::ProofCache, request_response::GetPayloadCommand,
 };
@@ -33,6 +32,7 @@ use futures::StreamExt;
 use futures_channel::mpsc::{Receiver, Sender};
 use std::{sync::Arc, time::Duration};
 use aptos_consensus_types::mempool::QuorumStoreRequest;
+use crate::config::quorum_store_config::QuorumStoreConfig;
 
 pub enum QuorumStoreBuilder {
     DirectMempool(DirectMempoolInnerBuilder),
@@ -114,7 +114,7 @@ pub struct InnerBuilder {
     author: Author,
     num_validators: u64,
     config: QuorumStoreConfig,
-    transaction_filter_config: BatchTransactionFilterConfig,
+    //transaction_filter_config: BatchTransactionFilterConfig,
     consensus_to_quorum_store_receiver: Receiver<GetPayloadCommand>,
     quorum_store_to_mempool_sender: Sender<QuorumStoreRequest>,
     mempool_txn_pull_timeout_ms: u64,
@@ -150,7 +150,7 @@ impl InnerBuilder {
         author: Author,
         num_validators: u64,
         config: QuorumStoreConfig,
-        transaction_filter_config: BatchTransactionFilterConfig,
+        //transaction_filter_config: BatchTransactionFilterConfig,
         consensus_to_quorum_store_receiver: Receiver<GetPayloadCommand>,
         quorum_store_to_mempool_sender: Sender<QuorumStoreRequest>,
         mempool_txn_pull_timeout_ms: u64,
@@ -190,7 +190,7 @@ impl InnerBuilder {
             author,
             num_validators,
             config,
-            transaction_filter_config,
+            //transaction_filter_config,
             consensus_to_quorum_store_receiver,
             quorum_store_to_mempool_sender,
             mempool_txn_pull_timeout_ms,
@@ -319,7 +319,7 @@ impl InnerBuilder {
                 self.config.receiver_max_total_txns as u64,
                 self.config.receiver_max_total_bytes as u64,
                 self.config.batch_expiry_gap_when_init_usecs,
-                self.transaction_filter_config.clone(),
+                //self.transaction_filter_config.clone(),
             );
             #[allow(unused_variables)]
             let name = format!("batch_coordinator-{}", i);

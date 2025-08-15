@@ -7,7 +7,6 @@
 use crate::{
     quorum_store::types::{Batch, BatchMsg, BatchRequest, BatchResponse},
 };
-use aptos_config::network_id::{NetworkId, PeerNetworkId};
 use aptos_consensus_types::{
     block_retrieval::{BlockRetrievalRequest, BlockRetrievalRequestV1, BlockRetrievalResponse},
     epoch_retrieval::EpochRetrievalRequest,
@@ -26,8 +25,220 @@ use aptos_network::{
 use aptos_types::{epoch_change::EpochChangeProof, PeerId};
 use bytes::Bytes;
 pub use crate::commit_reliable_broadcast::CommitMessage;
-use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, time::Duration};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::{collections::HashMap, fmt, time::Duration};
+use std::str::FromStr;
+use aptos_short_hex_str::AsShortHexStr;
+use strum_macros::EnumIter;
+
+/// A representation of the network being used in communication.
+/// There should only be one of each NetworkId used for a single node (except for NetworkId::Public),
+/// and handshakes should verify that the NetworkId being used is the same during a handshake,
+/// to effectively ensure communication is restricted to a network.  Network should be checked that
+/// it is not the `DEFAULT_NETWORK`
+#[derive(Clone, Copy, Eq, Hash, PartialEq, PartialOrd, Ord, EnumIter)]
+#[repr(u8)]
+pub enum NetworkId {
+    Validator = 0,
+    Vfn = 3,
+    Public = 4,
+}
+
+// This serializer is here for backwards compatibility with the old version, once all nodes have the
+// new format, we can do a migration path towards the current representations
+impl Serialize for NetworkId {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        #[serde(rename = "NetworkId", rename_all = "snake_case")]
+        enum ConvertNetworkId {
+            Validator,
+            Public,
+            Private(String),
+        }
+
+        let converted = match self {
+            NetworkId::Validator => ConvertNetworkId::Validator,
+            NetworkId::Public => ConvertNetworkId::Public,
+            // TODO: Once all validators & VFNs are on this version, convert to using new serialization as number
+            NetworkId::Vfn => ConvertNetworkId::Private(VFN_NETWORK.to_string()),
+        };
+
+        converted.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for NetworkId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename = "NetworkId", rename_all = "snake_case")]
+        enum ConvertNetworkId {
+            Validator,
+            Public,
+            #[allow(dead_code)]
+            Private(String),
+            // These are here for migration, since both need to have their representation changed
+            // in the 2nd step of migration, we can move to these identifiers
+            Vfn,
+            NewPublic,
+        }
+
+        // A hack around NetworkId to convert the old type to the new version
+        match ConvertNetworkId::deserialize(deserializer)? {
+            ConvertNetworkId::Validator => Ok(NetworkId::Validator),
+            ConvertNetworkId::Public => Ok(NetworkId::Public),
+            ConvertNetworkId::Vfn => Ok(NetworkId::Vfn),
+            ConvertNetworkId::NewPublic => Ok(NetworkId::Public),
+            // Technically, there could be a different private network, but it isn't used right now
+            ConvertNetworkId::Private(_) => Ok(NetworkId::Vfn),
+        }
+    }
+}
+
+/// Default needed to handle downstream structs that use `Default`
+impl Default for NetworkId {
+    fn default() -> NetworkId {
+        NetworkId::Public
+    }
+}
+
+impl fmt::Debug for NetworkId {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl fmt::Display for NetworkId {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+const VFN_NETWORK: &str = "vfn";
+
+impl NetworkId {
+    pub fn is_public_network(&self) -> bool {
+        self == &NetworkId::Public
+    }
+
+    pub fn is_vfn_network(&self) -> bool {
+        self == &NetworkId::Vfn
+    }
+
+    pub fn is_validator_network(&self) -> bool {
+        self == &NetworkId::Validator
+    }
+
+    // /// Roles for a prioritization of relative upstreams
+    // pub fn upstream_roles(&self, role: &RoleType) -> &'static [PeerRole] {
+    //     match self {
+    //         NetworkId::Validator => &[PeerRole::Validator],
+    //         NetworkId::Public => &[
+    //             PeerRole::PreferredUpstream,
+    //             PeerRole::Upstream,
+    //             PeerRole::ValidatorFullNode,
+    //         ],
+    //         NetworkId::Vfn => match role {
+    //             RoleType::Validator => &[],
+    //             RoleType::FullNode => &[PeerRole::Validator],
+    //         },
+    //     }
+    // }
+
+    // /// Roles for a prioritization of relative downstreams
+    // pub fn downstream_roles(&self, role: &RoleType) -> &'static [PeerRole] {
+    //     match self {
+    //         NetworkId::Validator => &[PeerRole::Validator],
+    //         // In order to allow fallbacks, we must allow for nodes to accept ValidatorFullNodes
+    //         NetworkId::Public => &[
+    //             PeerRole::ValidatorFullNode,
+    //             PeerRole::Downstream,
+    //             PeerRole::Known,
+    //             PeerRole::Unknown,
+    //         ],
+    //         NetworkId::Vfn => match role {
+    //             RoleType::Validator => &[PeerRole::ValidatorFullNode],
+    //             RoleType::FullNode => &[],
+    //         },
+    //     }
+    // }
+
+    pub fn as_str(&self) -> &str {
+        match self {
+            NetworkId::Validator => "Validator",
+            NetworkId::Public => "Public",
+            NetworkId::Vfn => VFN_NETWORK,
+        }
+    }
+
+    fn serialize_str<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        self.as_str().serialize(serializer)
+    }
+}
+
+impl FromStr for NetworkId {
+    type Err = &'static str;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.to_lowercase().as_str() {
+            "validator" => Ok(NetworkId::Validator),
+            "public" => Ok(NetworkId::Public),
+            VFN_NETWORK => Ok(NetworkId::Vfn),
+            _ => Err("Invalid network name"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+/// Identifier of a node, represented as (network_id, peer_id)
+pub struct PeerNetworkId {
+    network_id: NetworkId,
+    peer_id: PeerId,
+}
+
+impl PeerNetworkId {
+    pub fn new(network_id: NetworkId, peer_id: PeerId) -> Self {
+        Self {
+            network_id,
+            peer_id,
+        }
+    }
+
+    pub fn network_id(&self) -> NetworkId {
+        self.network_id
+    }
+
+    pub fn peer_id(&self) -> PeerId {
+        self.peer_id
+    }
+
+    #[cfg(any(test, feature = "fuzzing"))]
+    pub fn random() -> Self {
+        Self::new(NetworkId::Public, PeerId::random())
+    }
+
+    #[cfg(any(test, feature = "fuzzing"))]
+    pub fn random_validator() -> Self {
+        Self::new(NetworkId::Validator, PeerId::random())
+    }
+}
+
+impl fmt::Debug for PeerNetworkId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self)
+    }
+}
+
+impl fmt::Display for PeerNetworkId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}", self.network_id(), self.peer_id().short_str(),)
+    }
+}
 
 /// Network type for consensus
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -147,17 +358,19 @@ impl<NetworkClient: NetworkClientInterface<ConsensusMsg>> ConsensusNetworkClient
 
     /// Send a single message to the destination peer
     pub fn send_to(&self, peer: PeerId, message: ConsensusMsg) -> Result<(), Error> {
-        let peer_network_id = self.get_peer_network_id_for_peer(peer);
-        self.network_client.send_to_peer(message, peer_network_id)
+        // let peer_network_id = self.get_peer_network_id_for_peer(peer);
+        // self.network_client.send_to_peer(message, peer_network_id)
+        todo!()
     }
 
     /// Send a single message to the destination peers
     pub fn send_to_many(&self, peers: Vec<PeerId>, message: ConsensusMsg) -> Result<(), Error> {
-        let peer_network_ids: Vec<PeerNetworkId> = peers
-            .into_iter()
-            .map(|peer| self.get_peer_network_id_for_peer(peer))
-            .collect();
-        self.network_client.send_to_peers(message, peer_network_ids)
+        // let peer_network_ids: Vec<PeerNetworkId> = peers
+        //     .into_iter()
+        //     .map(|peer| self.get_peer_network_id_for_peer(peer))
+        //     .collect();
+        // self.network_client.send_to_peers(message, peer_network_ids)
+        todo!()
     }
 
     /// Send a RPC to the destination peer
@@ -167,10 +380,11 @@ impl<NetworkClient: NetworkClientInterface<ConsensusMsg>> ConsensusNetworkClient
         message: ConsensusMsg,
         rpc_timeout: Duration,
     ) -> Result<ConsensusMsg, Error> {
-        let peer_network_id = self.get_peer_network_id_for_peer(peer);
-        self.network_client
-            .send_to_peer_rpc(message, rpc_timeout, peer_network_id)
-            .await
+        // let peer_network_id = self.get_peer_network_id_for_peer(peer);
+        // self.network_client
+        //     .send_to_peer_rpc(message, rpc_timeout, peer_network_id)
+        //     .await
+        todo!()
     }
 
     pub async fn send_rpc_raw(
@@ -179,10 +393,11 @@ impl<NetworkClient: NetworkClientInterface<ConsensusMsg>> ConsensusNetworkClient
         message: Bytes,
         rpc_timeout: Duration,
     ) -> Result<ConsensusMsg, Error> {
-        let peer_network_id = self.get_peer_network_id_for_peer(peer);
-        self.network_client
-            .send_to_peer_rpc_raw(message, rpc_timeout, peer_network_id)
-            .await
+        // let peer_network_id = self.get_peer_network_id_for_peer(peer);
+        // self.network_client
+        //     .send_to_peer_rpc_raw(message, rpc_timeout, peer_network_id)
+        //     .await
+        todo!()
     }
 
     pub fn to_bytes_by_protocol(
@@ -190,16 +405,17 @@ impl<NetworkClient: NetworkClientInterface<ConsensusMsg>> ConsensusNetworkClient
         peers: Vec<PeerId>,
         message: ConsensusMsg,
     ) -> anyhow::Result<HashMap<PeerId, Bytes>> {
-        let peer_network_ids: Vec<PeerNetworkId> = peers
-            .into_iter()
-            .map(|peer| self.get_peer_network_id_for_peer(peer))
-            .collect();
-        Ok(self
-            .network_client
-            .to_bytes_by_protocol(peer_network_ids, message)?
-            .into_iter()
-            .map(|(peer_network_id, bytes)| (peer_network_id.peer_id(), bytes))
-            .collect())
+        // let peer_network_ids: Vec<PeerNetworkId> = peers
+        //     .into_iter()
+        //     .map(|peer| self.get_peer_network_id_for_peer(peer))
+        //     .collect();
+        // Ok(self
+        //     .network_client
+        //     .to_bytes_by_protocol(peer_network_ids, message)?
+        //     .into_iter()
+        //     .map(|(peer_network_id, bytes)| (peer_network_id.peer_id(), bytes))
+        //     .collect())
+        todo!()
     }
 
     // TODO: we shouldn't need to expose this. Migrate the code to handle
@@ -209,7 +425,8 @@ impl<NetworkClient: NetworkClientInterface<ConsensusMsg>> ConsensusNetworkClient
     }
 
     pub fn sort_peers_by_latency(&self, peers: &mut [PeerId]) {
-        self.network_client
-            .sort_peers_by_latency(NetworkId::Validator, peers);
+        // self.network_client
+        //     .sort_peers_by_latency(NetworkId::Validator, peers);
+        todo!()
     }
 }

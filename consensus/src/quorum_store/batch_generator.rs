@@ -11,7 +11,6 @@ use crate::{
         utils::{MempoolProxy, TimeExpirations},
     },
 };
-use aptos_config::config::QuorumStoreConfig;
 use aptos_consensus_types::{
     common::{TransactionInProgress, TransactionSummary},
     proof_of_store::BatchInfo,
@@ -28,6 +27,7 @@ use std::{
 };
 use tokio::time::Interval;
 use aptos_consensus_types::mempool::QuorumStoreRequest;
+use crate::config::quorum_store_config::QuorumStoreConfig;
 
 #[derive(Debug)]
 pub enum BatchGeneratorCommand {

@@ -4,7 +4,6 @@
 
 use crate::{consensusdb::ConsensusDB, epoch_manager::LivenessStorageData, error::DbError, util::calculate_window_start_round, DbReader};
 use anyhow::{bail, format_err, Context, Result};
-use aptos_config::config::NodeConfig;
 use aptos_consensus_types::{
     block::Block, quorum_cert::QuorumCert, timeout_2chain::TwoChainTimeoutCertificate, vote::Vote,
     vote_data::VoteData, wrapped_ledger_info::WrappedLedgerInfo,
@@ -21,6 +20,7 @@ use std::{
     fmt::Debug,
     sync::Arc,
 };
+use crate::config::storage_config::StorageConfig;
 
 /// PersistentLivenessStorage is essential for maintaining liveness when a node crashes.  Specifically,
 /// upon a restart, a correct node will recover.  Even if all nodes crash, liveness is
@@ -480,8 +480,8 @@ pub struct StorageWriteProxy {
 }
 
 impl StorageWriteProxy {
-    pub fn new(config: &NodeConfig, aptos_db: Arc<dyn DbReader>) -> Self {
-        let db = Arc::new(ConsensusDB::new(config.storage.dir()));
+    pub fn new(storage_config: &StorageConfig, aptos_db: Arc<dyn DbReader>) -> Self {
+        let db = Arc::new(ConsensusDB::new(storage_config.dir()));
         StorageWriteProxy { db, aptos_db }
     }
 }

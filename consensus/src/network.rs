@@ -17,7 +17,6 @@ use crate::{
 };
 use anyhow::{anyhow, bail, ensure};
 use aptos_channels::{self, aptos_channel, message_queues::QueueStyle};
-use aptos_config::network_id::NetworkId;
 use aptos_consensus_types::{
     block_retrieval::{BlockRetrievalRequest, BlockRetrievalRequestV1, BlockRetrievalResponse},
     common::Author,
@@ -595,11 +594,11 @@ impl NetworkTask {
 
         // Verify the network events have been constructed correctly
         let network_and_events = network_service_events.into_network_and_events();
-        if (network_and_events.values().len() != 1)
-            || !network_and_events.contains_key(&NetworkId::Validator)
-        {
-            panic!("The network has not been setup correctly for consensus!");
-        }
+        // if (network_and_events.values().len() != 1)
+        //     || !network_and_events.contains_key(&NetworkId::Validator)
+        // {
+        //     panic!("The network has not been setup correctly for consensus!");
+        // }
 
         // Collect all the network events into a single stream
         let network_events: Vec<_> = network_and_events.into_values().collect();

@@ -40,6 +40,7 @@ pub mod counters;
 /// AptosNet interface.
 pub mod network_interface;
 mod payload_manager;
+mod config;
 
 use aptos_crypto::HashValue;
 use aptos_metrics_core::IntGauge;

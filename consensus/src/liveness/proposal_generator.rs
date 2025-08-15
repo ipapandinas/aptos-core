@@ -8,9 +8,8 @@ use super::{
 use crate::{
     block_storage::BlockReader,
     counters::{
-        CHAIN_HEALTH_BACKOFF_TRIGGERED, EXECUTION_BACKPRESSURE_ON_PROPOSAL_TRIGGERED,
-        PIPELINE_BACKPRESSURE_ON_PROPOSAL_TRIGGERED, PROPOSER_DELAY_PROPOSAL,
-        PROPOSER_ESTIMATED_CALIBRATED_BLOCK_GAS, PROPOSER_ESTIMATED_CALIBRATED_BLOCK_TXNS,
+        CHAIN_HEALTH_BACKOFF_TRIGGERED,
+        PROPOSER_DELAY_PROPOSAL,
         PROPOSER_MAX_BLOCK_TXNS_AFTER_FILTERING, PROPOSER_MAX_BLOCK_TXNS_TO_EXECUTE,
         PROPOSER_PENDING_BLOCKS_COUNT, PROPOSER_PENDING_BLOCKS_FILL_FRACTION,
     },
@@ -18,16 +17,11 @@ use crate::{
     util::time_service::TimeService,
 };
 use anyhow::{bail, ensure, format_err, Context};
-use aptos_config::config::{
-    ChainHealthBackoffValues, ExecutionBackpressureConfig, ExecutionBackpressureMetric,
-    PipelineBackpressureValues,
-};
 use aptos_consensus_types::{
     block::Block,
     block_data::BlockData,
     common::{Author, Payload, PayloadFilter, Round},
     payload_pull_params::{OptQSPayloadPullParams, PayloadPullParameters},
-    pipelined_block::ExecutionSummary,
     quorum_cert::QuorumCert,
     utils::PayloadTxnsSize,
 };
@@ -36,12 +30,12 @@ use aptos_infallible::Mutex;
 use aptos_logger::{error, sample, sample::SampleRate, warn};
 use aptos_types::{on_chain_config::ValidatorTxnConfig, validator_txn::ValidatorTransaction,};
 use aptos_validator_transaction_pool as vtxn_pool;
-use itertools::Itertools;
 use std::{
     collections::{BTreeMap, HashSet},
     sync::Arc,
     time::Duration,
 };
+use crate::config::consensus_config::ChainHealthBackoffValues;
 
 #[derive(Clone)]
 pub struct ChainHealthBackoffConfig {
@@ -97,261 +91,261 @@ impl ChainHealthBackoffConfig {
     }
 }
 
-#[derive(Clone)]
-pub struct PipelineBackpressureConfig {
-    backoffs: BTreeMap<Round, PipelineBackpressureValues>,
-    execution: Option<ExecutionBackpressureConfig>,
-}
-
-impl PipelineBackpressureConfig {
-    pub fn new(
-        backoffs: Vec<PipelineBackpressureValues>,
-        execution: Option<ExecutionBackpressureConfig>,
-    ) -> Self {
-        let original_len = backoffs.len();
-        let backoffs = backoffs
-            .into_iter()
-            .map(|v| (v.back_pressure_pipeline_latency_limit_ms, v))
-            .collect::<BTreeMap<_, _>>();
-        assert_eq!(original_len, backoffs.len());
-        Self {
-            backoffs,
-            execution,
-        }
-    }
-
-    #[allow(dead_code)]
-    pub fn new_no_backoff() -> Self {
-        Self {
-            backoffs: BTreeMap::new(),
-            execution: None,
-        }
-    }
-
-    pub fn get_backoff(
-        &self,
-        pipeline_pending_latency: Duration,
-    ) -> Option<&PipelineBackpressureValues> {
-        if self.backoffs.is_empty() {
-            return None;
-        }
-
-        self.backoffs
-            .range(..(pipeline_pending_latency.as_millis() as u64))
-            .last()
-            .map(|(_, v)| {
-                sample!(
-                    SampleRate::Duration(Duration::from_secs(10)),
-                    warn!(
-                        "Using consensus backpressure config for {}ms pending duration: {:?}",
-                        pipeline_pending_latency.as_millis(),
-                        v
-                    )
-                );
-                v
-            })
-    }
-
-    fn compute_lookback_blocks(
-        &self,
-        block_execution_times: &[ExecutionSummary],
-        f: impl Fn(&ExecutionSummary) -> Option<u64>,
-    ) -> Vec<u64> {
-        block_execution_times
-            .iter()
-            .flat_map(|summary| {
-                // for each block, compute target (re-calibrated) block size
-                f(summary)
-            })
-            .sorted()
-            .collect::<Vec<_>>()
-    }
-
-    fn compute_lookback_metric(&self, blocks: &[u64], metric: &ExecutionBackpressureMetric) -> u64 {
-        match metric {
-            ExecutionBackpressureMetric::Mean => {
-                if blocks.is_empty() {
-                    return 0;
-                }
-                (blocks.iter().sum::<u64>() as f64 / blocks.len() as f64) as u64
-            },
-            ExecutionBackpressureMetric::Percentile(percentile) => *blocks
-                .get(((percentile * blocks.len() as f64) as usize).min(blocks.len() - 1))
-                .expect("guaranteed to be within vector size"),
-        }
-    }
-
-    /// TODO: disable txn limit backoff and use only gas limit based backoff once execution pool is deployed.
-    ///
-    /// Until then, we need to compute wanted block size to create.
-    /// Unfortunately, there is multiple layers where transactions are filtered.
-    /// After deduping/reordering logic is applied, max_txns_to_execute limits the transactions
-    /// passed to executor (`summary.payload_len` here), and then some are discarded for various
-    /// reasons, which we approximate are cheaply ignored.
-    /// For the rest, only `summary.to_commit` fraction of `summary.to_commit + summary.to_retry`
-    /// was executed. And so assuming same discard rate, we scale `summary.payload_len` with it.
-    fn get_execution_block_size_backoff(
-        &self,
-        block_execution_times: &[ExecutionSummary],
-        max_block_txns: u64,
-    ) -> Option<u64> {
-        self.execution.as_ref().and_then(|config| {
-            let config = config.txn_limit.as_ref()?;
-
-            let lookback_config = &config.lookback_config;
-            let min_calibrated_txns_per_block =
-                config.min_calibrated_txns_per_block;
-            let sizes = self.compute_lookback_blocks(block_execution_times, |summary| {
-                let execution_time_ms = summary.execution_time.as_millis();
-                // Only block above the time threshold are considered giving enough signal to support calibration
-                // so we filter out shorter locks
-                if execution_time_ms as u64 > lookback_config.min_block_time_ms_to_activate as u64
-                    && summary.payload_len > 0
-                {
-                    Some(
-                        ((lookback_config.target_block_time_ms as f64
-                            / summary.execution_time.as_millis() as f64
-                            * (summary.to_commit as f64
-                                / (summary.to_commit + summary.to_retry) as f64)
-                            * summary.payload_len as f64)
-                            .floor() as u64)
-                            .max(1),
-                    )
-                } else {
-                    None
-                }
-            });
-            if sizes.len() >= lookback_config.min_blocks_to_activate {
-                let calibrated_block_size = self
-                    .compute_lookback_metric(&sizes, &lookback_config.metric)
-                    .max(min_calibrated_txns_per_block);
-                PROPOSER_ESTIMATED_CALIBRATED_BLOCK_TXNS.observe(calibrated_block_size as f64);
-                // Check if calibrated block size is reduction in size, to turn on backpressure.
-                if max_block_txns > calibrated_block_size {
-                    warn!(
-                        block_execution_times = format!("{:?}", block_execution_times),
-                        estimated_calibrated_block_sizes = format!("{:?}", sizes),
-                        calibrated_block_size = calibrated_block_size,
-                        "Execution backpressure recalibration: txn limit: proposing reducing from {} to {}",
-                        max_block_txns,
-                        calibrated_block_size,
-                    );
-                    Some(calibrated_block_size)
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
-        })
-    }
-
-    /// TODO: once execution pool is deployed, enable gas limit based backoff in execution (via onchain config).
-    ///
-    /// Until it is enabled in execution, the printed log is useful for auditing and calibrating
-    /// the computed backoff.
-    fn get_execution_gas_limit_backoff(
-        &self,
-        block_execution_times: &[ExecutionSummary],
-        max_block_gas_limit: u64,
-    ) -> Option<u64> {
-        self.execution.as_ref().and_then(|config| {
-            let config = config.gas_limit.as_ref()?;
-
-            let lookback_config = &config.lookback_config;
-            let block_execution_overhead_ms = config.block_execution_overhead_ms;
-            let min_calibrated_block_gas_limit =
-                config.min_calibrated_block_gas_limit;
-            let gas_limit_estimates =
-                self.compute_lookback_blocks(block_execution_times, |summary| {
-                    let execution_time_ms = summary.execution_time.as_millis() as u64;
-                    let execution_time_ms =
-                        execution_time_ms.saturating_sub(block_execution_overhead_ms);
-                    // Only block above the time threshold are considered giving enough signal to support calibration
-                    // so we filter out shorter locks
-                    if execution_time_ms > lookback_config.min_block_time_ms_to_activate as u64 {
-                        if let Some(gas_used) = summary.gas_used {
-                            if gas_used >= min_calibrated_block_gas_limit {
-                                Some(
-                                    ((lookback_config.target_block_time_ms as f64
-                                        / execution_time_ms as f64
-                                        * gas_used as f64)
-                                        .floor() as u64)
-                                        .max(min_calibrated_block_gas_limit),
-                                )
-                            } else {
-                                None
-                            }
-                        } else {
-                            warn!("Block execution summary missing gas used, skipping");
-                            None
-                        }
-                    } else {
-                        None
-                    }
-                });
-            if gas_limit_estimates.len() >= lookback_config.min_blocks_to_activate {
-                let calibrated_gas_limit = self
-                    .compute_lookback_metric(&gas_limit_estimates, &lookback_config.metric)
-                    .max(min_calibrated_block_gas_limit);
-                PROPOSER_ESTIMATED_CALIBRATED_BLOCK_GAS.observe(calibrated_gas_limit as f64);
-                // Check if calibrated block size is reduction in size, to turn on backpressure.
-                if max_block_gas_limit > calibrated_gas_limit {
-                    warn!(
-                        block_execution_times = format!("{:?}", block_execution_times),
-                        computed_target_block_gas_limits = format!("{:?}", gas_limit_estimates),
-                        computed_target_block_gas_limit = calibrated_gas_limit,
-                        "Execution backpressure recalibration: gas limit: proposing reducing from {} to {}",
-                        max_block_gas_limit,
-                        calibrated_gas_limit,
-                    );
-                    Some(calibrated_gas_limit)
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
-        })
-    }
-
-    pub fn num_blocks_to_look_at(&self) -> Option<usize> {
-        let config = self.execution.as_ref()?;
-
-        let mut num_blocks_to_look_at = None;
-        if let Some(config) = &config.txn_limit {
-            num_blocks_to_look_at = Some(
-                config
-                    .lookback_config
-                    .num_blocks_to_look_at
-                    .max(num_blocks_to_look_at.unwrap_or(0)),
-            );
-        }
-        if let Some(config) = &config.gas_limit {
-            num_blocks_to_look_at = Some(
-                config
-                    .lookback_config
-                    .num_blocks_to_look_at
-                    .max(num_blocks_to_look_at.unwrap_or(0)),
-            );
-        }
-        num_blocks_to_look_at
-    }
-
-    pub fn get_execution_block_txn_and_gas_limit_backoff(
-        &self,
-        block_execution_times: &[ExecutionSummary],
-        max_block_txns: u64,
-        max_block_gas_limit: Option<u64>,
-    ) -> (Option<u64>, Option<u64>) {
-        let txn_limit_backoff =
-            self.get_execution_block_size_backoff(block_execution_times, max_block_txns);
-        let gas_limit_backoff = max_block_gas_limit.and_then(|max_block_gas_limit| {
-            self.get_execution_gas_limit_backoff(block_execution_times, max_block_gas_limit)
-        });
-        (txn_limit_backoff, gas_limit_backoff)
-    }
-}
+// #[derive(Clone)]
+// pub struct PipelineBackpressureConfig {
+//     backoffs: BTreeMap<Round, PipelineBackpressureValues>,
+//     execution: Option<ExecutionBackpressureConfig>,
+// }
+//
+// impl PipelineBackpressureConfig {
+//     pub fn new(
+//         backoffs: Vec<PipelineBackpressureValues>,
+//         execution: Option<ExecutionBackpressureConfig>,
+//     ) -> Self {
+//         let original_len = backoffs.len();
+//         let backoffs = backoffs
+//             .into_iter()
+//             .map(|v| (v.back_pressure_pipeline_latency_limit_ms, v))
+//             .collect::<BTreeMap<_, _>>();
+//         assert_eq!(original_len, backoffs.len());
+//         Self {
+//             backoffs,
+//             execution,
+//         }
+//     }
+//
+//     #[allow(dead_code)]
+//     pub fn new_no_backoff() -> Self {
+//         Self {
+//             backoffs: BTreeMap::new(),
+//             execution: None,
+//         }
+//     }
+//
+//     // pub fn get_backoff(
+//     //     &self,
+//     //     pipeline_pending_latency: Duration,
+//     // ) -> Option<&PipelineBackpressureValues> {
+//     //     if self.backoffs.is_empty() {
+//     //         return None;
+//     //     }
+//     //
+//     //     self.backoffs
+//     //         .range(..(pipeline_pending_latency.as_millis() as u64))
+//     //         .last()
+//     //         .map(|(_, v)| {
+//     //             sample!(
+//     //                 SampleRate::Duration(Duration::from_secs(10)),
+//     //                 warn!(
+//     //                     "Using consensus backpressure config for {}ms pending duration: {:?}",
+//     //                     pipeline_pending_latency.as_millis(),
+//     //                     v
+//     //                 )
+//     //             );
+//     //             v
+//     //         })
+//     // }
+//     //
+//     // fn compute_lookback_blocks(
+//     //     &self,
+//     //     block_execution_times: &[ExecutionSummary],
+//     //     f: impl Fn(&ExecutionSummary) -> Option<u64>,
+//     // ) -> Vec<u64> {
+//     //     block_execution_times
+//     //         .iter()
+//     //         .flat_map(|summary| {
+//     //             // for each block, compute target (re-calibrated) block size
+//     //             f(summary)
+//     //         })
+//     //         .sorted()
+//     //         .collect::<Vec<_>>()
+//     // }
+//
+//     // fn compute_lookback_metric(&self, blocks: &[u64], metric: &ExecutionBackpressureMetric) -> u64 {
+//     //     match metric {
+//     //         ExecutionBackpressureMetric::Mean => {
+//     //             if blocks.is_empty() {
+//     //                 return 0;
+//     //             }
+//     //             (blocks.iter().sum::<u64>() as f64 / blocks.len() as f64) as u64
+//     //         },
+//     //         ExecutionBackpressureMetric::Percentile(percentile) => *blocks
+//     //             .get(((percentile * blocks.len() as f64) as usize).min(blocks.len() - 1))
+//     //             .expect("guaranteed to be within vector size"),
+//     //     }
+//     // }
+//
+//     /// TODO: disable txn limit backoff and use only gas limit based backoff once execution pool is deployed.
+//     ///
+//     /// Until then, we need to compute wanted block size to create.
+//     /// Unfortunately, there is multiple layers where transactions are filtered.
+//     /// After deduping/reordering logic is applied, max_txns_to_execute limits the transactions
+//     /// passed to executor (`summary.payload_len` here), and then some are discarded for various
+//     /// reasons, which we approximate are cheaply ignored.
+//     /// For the rest, only `summary.to_commit` fraction of `summary.to_commit + summary.to_retry`
+//     /// was executed. And so assuming same discard rate, we scale `summary.payload_len` with it.
+//     fn get_execution_block_size_backoff(
+//         &self,
+//         block_execution_times: &[ExecutionSummary],
+//         max_block_txns: u64,
+//     ) -> Option<u64> {
+//         self.execution.as_ref().and_then(|config| {
+//             let config = config.txn_limit.as_ref()?;
+//
+//             let lookback_config = &config.lookback_config;
+//             let min_calibrated_txns_per_block =
+//                 config.min_calibrated_txns_per_block;
+//             let sizes = self.compute_lookback_blocks(block_execution_times, |summary| {
+//                 let execution_time_ms = summary.execution_time.as_millis();
+//                 // Only block above the time threshold are considered giving enough signal to support calibration
+//                 // so we filter out shorter locks
+//                 if execution_time_ms as u64 > lookback_config.min_block_time_ms_to_activate as u64
+//                     && summary.payload_len > 0
+//                 {
+//                     Some(
+//                         ((lookback_config.target_block_time_ms as f64
+//                             / summary.execution_time.as_millis() as f64
+//                             * (summary.to_commit as f64
+//                                 / (summary.to_commit + summary.to_retry) as f64)
+//                             * summary.payload_len as f64)
+//                             .floor() as u64)
+//                             .max(1),
+//                     )
+//                 } else {
+//                     None
+//                 }
+//             });
+//             if sizes.len() >= lookback_config.min_blocks_to_activate {
+//                 let calibrated_block_size = self
+//                     .compute_lookback_metric(&sizes, &lookback_config.metric)
+//                     .max(min_calibrated_txns_per_block);
+//                 PROPOSER_ESTIMATED_CALIBRATED_BLOCK_TXNS.observe(calibrated_block_size as f64);
+//                 // Check if calibrated block size is reduction in size, to turn on backpressure.
+//                 if max_block_txns > calibrated_block_size {
+//                     warn!(
+//                         block_execution_times = format!("{:?}", block_execution_times),
+//                         estimated_calibrated_block_sizes = format!("{:?}", sizes),
+//                         calibrated_block_size = calibrated_block_size,
+//                         "Execution backpressure recalibration: txn limit: proposing reducing from {} to {}",
+//                         max_block_txns,
+//                         calibrated_block_size,
+//                     );
+//                     Some(calibrated_block_size)
+//                 } else {
+//                     None
+//                 }
+//             } else {
+//                 None
+//             }
+//         })
+//     }
+//
+//     /// TODO: once execution pool is deployed, enable gas limit based backoff in execution (via onchain config).
+//     ///
+//     /// Until it is enabled in execution, the printed log is useful for auditing and calibrating
+//     /// the computed backoff.
+//     fn get_execution_gas_limit_backoff(
+//         &self,
+//         block_execution_times: &[ExecutionSummary],
+//         max_block_gas_limit: u64,
+//     ) -> Option<u64> {
+//         self.execution.as_ref().and_then(|config| {
+//             let config = config.gas_limit.as_ref()?;
+//
+//             let lookback_config = &config.lookback_config;
+//             let block_execution_overhead_ms = config.block_execution_overhead_ms;
+//             let min_calibrated_block_gas_limit =
+//                 config.min_calibrated_block_gas_limit;
+//             let gas_limit_estimates =
+//                 self.compute_lookback_blocks(block_execution_times, |summary| {
+//                     let execution_time_ms = summary.execution_time.as_millis() as u64;
+//                     let execution_time_ms =
+//                         execution_time_ms.saturating_sub(block_execution_overhead_ms);
+//                     // Only block above the time threshold are considered giving enough signal to support calibration
+//                     // so we filter out shorter locks
+//                     if execution_time_ms > lookback_config.min_block_time_ms_to_activate as u64 {
+//                         if let Some(gas_used) = summary.gas_used {
+//                             if gas_used >= min_calibrated_block_gas_limit {
+//                                 Some(
+//                                     ((lookback_config.target_block_time_ms as f64
+//                                         / execution_time_ms as f64
+//                                         * gas_used as f64)
+//                                         .floor() as u64)
+//                                         .max(min_calibrated_block_gas_limit),
+//                                 )
+//                             } else {
+//                                 None
+//                             }
+//                         } else {
+//                             warn!("Block execution summary missing gas used, skipping");
+//                             None
+//                         }
+//                     } else {
+//                         None
+//                     }
+//                 });
+//             if gas_limit_estimates.len() >= lookback_config.min_blocks_to_activate {
+//                 let calibrated_gas_limit = self
+//                     .compute_lookback_metric(&gas_limit_estimates, &lookback_config.metric)
+//                     .max(min_calibrated_block_gas_limit);
+//                 PROPOSER_ESTIMATED_CALIBRATED_BLOCK_GAS.observe(calibrated_gas_limit as f64);
+//                 // Check if calibrated block size is reduction in size, to turn on backpressure.
+//                 if max_block_gas_limit > calibrated_gas_limit {
+//                     warn!(
+//                         block_execution_times = format!("{:?}", block_execution_times),
+//                         computed_target_block_gas_limits = format!("{:?}", gas_limit_estimates),
+//                         computed_target_block_gas_limit = calibrated_gas_limit,
+//                         "Execution backpressure recalibration: gas limit: proposing reducing from {} to {}",
+//                         max_block_gas_limit,
+//                         calibrated_gas_limit,
+//                     );
+//                     Some(calibrated_gas_limit)
+//                 } else {
+//                     None
+//                 }
+//             } else {
+//                 None
+//             }
+//         })
+//     }
+//
+//     pub fn num_blocks_to_look_at(&self) -> Option<usize> {
+//         let config = self.execution.as_ref()?;
+//
+//         let mut num_blocks_to_look_at = None;
+//         if let Some(config) = &config.txn_limit {
+//             num_blocks_to_look_at = Some(
+//                 config
+//                     .lookback_config
+//                     .num_blocks_to_look_at
+//                     .max(num_blocks_to_look_at.unwrap_or(0)),
+//             );
+//         }
+//         if let Some(config) = &config.gas_limit {
+//             num_blocks_to_look_at = Some(
+//                 config
+//                     .lookback_config
+//                     .num_blocks_to_look_at
+//                     .max(num_blocks_to_look_at.unwrap_or(0)),
+//             );
+//         }
+//         num_blocks_to_look_at
+//     }
+//
+//     // pub fn get_execution_block_txn_and_gas_limit_backoff(
+//     //     &self,
+//     //     block_execution_times: &[ExecutionSummary],
+//     //     max_block_txns: u64,
+//     //     max_block_gas_limit: Option<u64>,
+//     // ) -> (Option<u64>, Option<u64>) {
+//     //     let txn_limit_backoff =
+//     //         self.get_execution_block_size_backoff(block_execution_times, max_block_txns);
+//     //     let gas_limit_backoff = max_block_gas_limit.and_then(|max_block_gas_limit| {
+//     //         self.get_execution_gas_limit_backoff(block_execution_times, max_block_gas_limit)
+//     //     });
+//     //     (txn_limit_backoff, gas_limit_backoff)
+//     // }
+// }
 
 /// ProposalGenerator is responsible for generating the proposed block on demand: it's typically
 /// used by a validator that believes it's a valid candidate for serving as a proposer at a given
@@ -390,7 +384,7 @@ pub struct ProposalGenerator {
     min_max_txns_in_block_after_filtering_from_backpressure: u64,
     max_block_gas_limit: Option<u64>,
 
-    pipeline_backpressure_config: PipelineBackpressureConfig,
+    // pipeline_backpressure_config: PipelineBackpressureConfig,
     chain_health_backoff_config: ChainHealthBackoffConfig,
 
     // Last round that a proposal was generated
@@ -416,7 +410,7 @@ impl ProposalGenerator {
         max_failed_authors_to_store: usize,
         min_max_txns_in_block_after_filtering_from_backpressure: u64,
         max_block_gas_limit: Option<u64>,
-        pipeline_backpressure_config: PipelineBackpressureConfig,
+        // pipeline_backpressure_config: PipelineBackpressureConfig,
         chain_health_backoff_config: ChainHealthBackoffConfig,
         quorum_store_enabled: bool,
         vtxn_config: ValidatorTxnConfig,
@@ -435,7 +429,7 @@ impl ProposalGenerator {
             max_inline_txns,
             max_failed_authors_to_store,
             max_block_gas_limit,
-            pipeline_backpressure_config,
+            // pipeline_backpressure_config,
             chain_health_backoff_config,
             last_round_generated: Mutex::new(0),
             quorum_store_enabled,
@@ -675,8 +669,8 @@ impl ProposalGenerator {
     async fn calculate_max_block_sizes(
         &self,
         voting_power_ratio: f64,
-        timestamp: Duration,
-        round: Round,
+        _timestamp: Duration,
+        _round: Round,
     ) -> (PayloadTxnsSize, u64, Option<u64>, Option<u64>, Duration) {
         let mut values_max_block_txns_after_filtering = vec![self.max_block_txns_after_filtering];
         let mut values_max_block = vec![self.max_block_txns];
@@ -699,50 +693,50 @@ impl ProposalGenerator {
             CHAIN_HEALTH_BACKOFF_TRIGGERED.observe(0.0);
         }
 
-        let pipeline_pending_latency = self.block_store.pipeline_pending_latency(timestamp);
-        let pipeline_backpressure = self
-            .pipeline_backpressure_config
-            .get_backoff(pipeline_pending_latency);
-        if let Some(value) = pipeline_backpressure {
-            values_max_block_txns_after_filtering
-                .push(value.max_sending_block_txns_after_filtering_override);
-            values_max_block.push(
-                self.max_block_txns
-                    .compute_with_bytes(value.max_sending_block_bytes_override),
-            );
-            values_proposal_delay.push(Duration::from_millis(value.backpressure_proposal_delay_ms));
-            PIPELINE_BACKPRESSURE_ON_PROPOSAL_TRIGGERED.observe(1.0);
-        } else {
-            PIPELINE_BACKPRESSURE_ON_PROPOSAL_TRIGGERED.observe(0.0);
-        };
+        // let pipeline_pending_latency = self.block_store.pipeline_pending_latency(timestamp);
+        // let pipeline_backpressure = self
+        //     .pipeline_backpressure_config
+        //     .get_backoff(pipeline_pending_latency);
+        // if let Some(value) = pipeline_backpressure {
+        //     values_max_block_txns_after_filtering
+        //         .push(value.max_sending_block_txns_after_filtering_override);
+        //     values_max_block.push(
+        //         self.max_block_txns
+        //             .compute_with_bytes(value.max_sending_block_bytes_override),
+        //     );
+        //     values_proposal_delay.push(Duration::from_millis(value.backpressure_proposal_delay_ms));
+        //     PIPELINE_BACKPRESSURE_ON_PROPOSAL_TRIGGERED.observe(1.0);
+        // } else {
+        //     PIPELINE_BACKPRESSURE_ON_PROPOSAL_TRIGGERED.observe(0.0);
+        // };
 
         let mut execution_backpressure_applied = false;
-        if let Some(num_blocks_to_look_at) =
-            self.pipeline_backpressure_config.num_blocks_to_look_at()
-        {
-            let (txn_limit, gas_limit) = self
-                .pipeline_backpressure_config
-                .get_execution_block_txn_and_gas_limit_backoff(
-                    &self
-                        .block_store
-                        .get_recent_block_execution_times(num_blocks_to_look_at),
-                    self.max_block_txns_after_filtering,
-                    self.max_block_gas_limit,
-                );
-            if let Some(txn_limit) = txn_limit {
-                values_max_block_txns_after_filtering.push(txn_limit);
-                execution_backpressure_applied = true;
-            }
-            block_gas_limit_override = gas_limit;
-            if gas_limit.is_some() {
-                execution_backpressure_applied = true;
-            }
-        }
-        EXECUTION_BACKPRESSURE_ON_PROPOSAL_TRIGGERED.observe(if execution_backpressure_applied {
-            1.0
-        } else {
-            0.0
-        });
+        // if let Some(num_blocks_to_look_at) =
+        //     self.pipeline_backpressure_config.num_blocks_to_look_at()
+        // {
+        //     let (txn_limit, gas_limit) = self
+        //         .pipeline_backpressure_config
+        //         .get_execution_block_txn_and_gas_limit_backoff(
+        //             &self
+        //                 .block_store
+        //                 .get_recent_block_execution_times(num_blocks_to_look_at),
+        //             self.max_block_txns_after_filtering,
+        //             self.max_block_gas_limit,
+        //         );
+        //     if let Some(txn_limit) = txn_limit {
+        //         values_max_block_txns_after_filtering.push(txn_limit);
+        //         execution_backpressure_applied = true;
+        //     }
+        //     block_gas_limit_override = gas_limit;
+        //     if gas_limit.is_some() {
+        //         execution_backpressure_applied = true;
+        //     }
+        // }
+        // EXECUTION_BACKPRESSURE_ON_PROPOSAL_TRIGGERED.observe(if execution_backpressure_applied {
+        //     1.0
+        // } else {
+        //     0.0
+        // });
 
         let max_block_txns_after_filtering = values_max_block_txns_after_filtering
             .into_iter()
@@ -770,21 +764,21 @@ impl ProposalGenerator {
             (max_block_txns_after_filtering, None)
         };
 
-        warn!(
-            pipeline_pending_latency = pipeline_pending_latency.as_millis(),
-            proposal_delay_ms = proposal_delay.as_millis(),
-            max_block_txns_after_filtering = max_block_txns_after_filtering,
-            max_txns_from_block_to_execute =
-                max_txns_from_block_to_execute.unwrap_or(max_block_txns_after_filtering),
-            max_block_size = max_block_size,
-            block_gas_limit_override =
-                block_gas_limit_override.unwrap_or(self.max_block_gas_limit.unwrap_or(0)),
-            is_pipeline_backpressure = pipeline_backpressure.is_some(),
-            is_execution_backpressure = execution_backpressure_applied,
-            is_chain_health_backoff = chain_health_backoff.is_some(),
-            round = round,
-            "Proposal generation backpressure details",
-        );
+        // warn!(
+        //     pipeline_pending_latency = pipeline_pending_latency.as_millis(),
+        //     proposal_delay_ms = proposal_delay.as_millis(),
+        //     max_block_txns_after_filtering = max_block_txns_after_filtering,
+        //     max_txns_from_block_to_execute =
+        //         max_txns_from_block_to_execute.unwrap_or(max_block_txns_after_filtering),
+        //     max_block_size = max_block_size,
+        //     block_gas_limit_override =
+        //         block_gas_limit_override.unwrap_or(self.max_block_gas_limit.unwrap_or(0)),
+        //     is_pipeline_backpressure = pipeline_backpressure.is_some(),
+        //     is_execution_backpressure = execution_backpressure_applied,
+        //     is_chain_health_backoff = chain_health_backoff.is_some(),
+        //     round = round,
+        //     "Proposal generation backpressure details",
+        // );
 
         (
             max_block_size,

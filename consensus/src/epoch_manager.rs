@@ -17,7 +17,7 @@ use crate::{
             ProposerAndVoterHeuristic, ReputationHeuristic,
         },
         proposal_generator::{
-            ChainHealthBackoffConfig, PipelineBackpressureConfig, ProposalGenerator,
+            ChainHealthBackoffConfig, ProposalGenerator,
         },
         proposal_status_tracker::{ExponentialWindowFailureTracker, OptQSPullParamsProvider},
         proposer_election::ProposerElection,
@@ -51,10 +51,6 @@ use crate::{
 use anyhow::{anyhow, bail, ensure, Context};
 use aptos_bounded_executor::BoundedExecutor;
 use aptos_channels::{aptos_channel, message_queues::QueueStyle};
-use aptos_config::config::{
-    BatchTransactionFilterConfig, BlockTransactionFilterConfig, ConsensusConfig,
-    DagConsensusConfig, NodeConfig,
-};
 use aptos_consensus_types::{
     block_retrieval::BlockRetrievalRequest,
     common::{Author, Round},
@@ -96,6 +92,8 @@ use std::{
     time::Duration,
 };
 use aptos_consensus_types::mempool::QuorumStoreRequest;
+use aptos_safety_rules::secure_backend_config::SecureBackend;
+use crate::config::consensus_config::ConsensusConfig;
 use crate::execution_client::TExecutionClient;
 
 /// Range of rounds (window) that we might be calling proposer election
@@ -146,20 +144,20 @@ pub struct EpochManager {
 
     // dag_rpc_tx: Option<aptos_channel::Sender<(), ()>>,
     dag_shutdown_tx: Option<oneshot::Sender<oneshot::Sender<()>>>,
-    dag_config: DagConsensusConfig,
     payload_manager: Arc<dyn TPayloadManager>,
     proof_cache: ProofCache,
     pending_blocks: Arc<Mutex<PendingBlocks>>,
     key_storage: PersistentSafetyStorage,
 
-    consensus_txn_filter_config: BlockTransactionFilterConfig,
-    quorum_store_txn_filter_config: BatchTransactionFilterConfig,
+    //quorum_store_txn_filter_config: BatchTransactionFilterConfig,
 }
 
 impl EpochManager {
     #[allow(clippy::too_many_arguments, clippy::unwrap_used)]
     pub(crate) fn new(
-        node_config: &NodeConfig,
+        author: AccountAddress,
+        config: ConsensusConfig,
+        backend_config: SecureBackend,
         time_service: Arc<dyn TimeService>,
         self_sender: aptos_channels::UnboundedSender<Event<ConsensusMsg>>,
         network_sender: ConsensusNetworkClient<NetworkClient<ConsensusMsg>>,
@@ -171,15 +169,10 @@ impl EpochManager {
         bounded_executor: BoundedExecutor,
         vtxn_pool: VTxnPoolState,
     ) -> Self {
-        let author = node_config.validator_network.as_ref().unwrap().peer_id();
-        let config = node_config.consensus.clone();
-        let dag_config = node_config.dag_consensus.clone();
-        let sr_config = &node_config.consensus.safety_rules;
-        let safety_rules_manager = SafetyRulesManager::new(sr_config);
-        let key_storage = safety_rules_manager::storage(sr_config);
-        let consensus_txn_filter_config = node_config.transaction_filters.consensus_filter.clone();
-        let quorum_store_txn_filter_config =
-            node_config.transaction_filters.quorum_store_filter.clone();
+        let safety_rules_manager = SafetyRulesManager::new(&backend_config);
+        let key_storage = safety_rules_manager::storage(&backend_config);
+        // let quorum_store_txn_filter_config =
+        //     node_config.transaction_filters.quorum_store_filter.clone();
 
         Self {
             author,
@@ -208,17 +201,15 @@ impl EpochManager {
             recovery_mode: false,
             // dag_rpc_tx: None,
             dag_shutdown_tx: None,
-            dag_config,
             payload_manager: Arc::new(DirectMempoolPayloadManager::new()),
             proof_cache: Cache::builder()
-                .max_capacity(node_config.consensus.proof_cache_capacity)
+                // .max_capacity(node_config.consensus.proof_cache_capacity)
                 .initial_capacity(1_000)
                 .time_to_live(Duration::from_secs(20))
                 .build(),
             pending_blocks: Arc::new(Mutex::new(PendingBlocks::new())),
             key_storage,
-            consensus_txn_filter_config,
-            quorum_store_txn_filter_config,
+            //quorum_store_txn_filter_config,
         }
     }
 
@@ -672,11 +663,7 @@ impl EpochManager {
         let (consensus_to_quorum_store_tx, consensus_to_quorum_store_rx) =
             mpsc::channel(self.config.intra_consensus_channel_buffer_size);
 
-        let quorum_store_config = if consensus_config.is_dag_enabled() {
-            self.dag_config.quorum_store.clone()
-        } else {
-            self.config.quorum_store.clone()
-        };
+        let quorum_store_config = self.config.quorum_store.clone();
 
         let mut quorum_store_builder = if self.quorum_store_enabled {
             info!("Building QuorumStore");
@@ -685,7 +672,7 @@ impl EpochManager {
                 self.author,
                 epoch_state.verifier.len() as u64,
                 quorum_store_config,
-                self.quorum_store_txn_filter_config.clone(),
+                //self.quorum_store_txn_filter_config.clone(),
                 consensus_to_quorum_store_rx,
                 self.quorum_store_to_mempool_sender.clone(),
                 self.config.mempool_txn_pull_timeout_ms,
@@ -769,10 +756,10 @@ impl EpochManager {
             self.create_proposer_election(&epoch_state, &onchain_consensus_config);
         let chain_health_backoff_config =
             ChainHealthBackoffConfig::new(self.config.chain_health_backoff.clone());
-        let pipeline_backpressure_config = PipelineBackpressureConfig::new(
-            self.config.pipeline_backpressure.clone(),
-            self.config.execution_backpressure.clone(),
-        );
+        // let pipeline_backpressure_config = PipelineBackpressureConfig::new(
+        //     self.config.pipeline_backpressure.clone(),
+        //     self.config.execution_backpressure.clone(),
+        // );
 
         let safety_rules_container = Arc::new(Mutex::new(safety_rules));
 
@@ -833,7 +820,7 @@ impl EpochManager {
             self.config
                 .min_max_txns_in_block_after_filtering_from_backpressure,
             None,
-            pipeline_backpressure_config,
+            // pipeline_backpressure_config,
             chain_health_backoff_config,
             self.quorum_store_enabled,
             onchain_consensus_config.effective_validator_txn_config(),
@@ -871,7 +858,6 @@ impl EpochManager {
             self.storage.clone(),
             onchain_consensus_config,
             buffered_proposal_tx,
-            self.consensus_txn_filter_config.clone(),
             self.config.clone(),
             failures_tracker,
         );

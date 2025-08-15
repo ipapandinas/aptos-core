@@ -2,10 +2,7 @@
 // Parts of the project are originally copyright © Meta Platforms, Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::{
-    consensusdb::ConsensusDB, epoch_manager::LivenessStorageData, error::DbError,
-    util::calculate_window_start_round,
-};
+use crate::{consensusdb::ConsensusDB, epoch_manager::LivenessStorageData, error::DbError, util::calculate_window_start_round, DbReader};
 use anyhow::{bail, format_err, Context, Result};
 use aptos_config::config::NodeConfig;
 use aptos_consensus_types::{
@@ -14,7 +11,6 @@ use aptos_consensus_types::{
 };
 use aptos_crypto::HashValue;
 use aptos_logger::prelude::*;
-use aptos_storage_interface::DbReader;
 use aptos_types::{
     block_info::Round, epoch_change::EpochChangeProof, ledger_info::LedgerInfoWithSignatures,
     proof::TransactionAccumulatorSummary, transaction::Version,

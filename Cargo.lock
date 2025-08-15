@@ -943,7 +943,6 @@ dependencies = [
  "aptos-safety-rules",
  "aptos-schemadb",
  "aptos-short-hex-str",
- "aptos-storage-interface",
  "aptos-types",
  "aptos-validator-transaction-pool",
  "async-trait",
@@ -3891,14 +3890,11 @@ dependencies = [
  "aptos-drop-helper",
  "aptos-logger",
  "aptos-metrics-core",
- "aptos-storage-interface",
- "aptos-temppath",
- "byteorder",
  "dunce",
  "once_cell",
- "proptest",
  "rand 0.7.3",
  "rocksdb",
+ "thiserror",
 ]
 
 [[package]]

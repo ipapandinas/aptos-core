@@ -2,30 +2,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::quorum_store_db::QuorumStoreStorage;
-use crate::{
-    error::error_kind,
-    monitor,
-    network::{IncomingBatchRetrievalRequest, NetworkSender},
-    network_interface::ConsensusMsg,
-    payload_manager::{
-        DirectMempoolPayloadManager, QuorumStorePayloadManager,
-        TPayloadManager,
-    },
-    quorum_store::{
-        batch_coordinator::{BatchCoordinator, BatchCoordinatorCommand},
-        batch_generator::{BackPressure, BatchGenerator, BatchGeneratorCommand},
-        batch_requester::BatchRequester,
-        batch_store::{BatchReader, BatchReaderImpl, BatchStore},
-        counters,
-        direct_mempool_quorum_store::DirectMempoolQuorumStore,
-        network_listener::NetworkListener,
-        proof_coordinator::{ProofCoordinator, ProofCoordinatorCommand},
-        proof_manager::{ProofManager, ProofManagerCommand},
-        quorum_store_coordinator::{CoordinatorCommand, QuorumStoreCoordinator},
-        types::{Batch, BatchResponse},
-    },
-    round_manager::VerifiedEvent,
-};
+use crate::{error::error_kind, monitor, network::{IncomingBatchRetrievalRequest, NetworkSender}, network_interface::ConsensusMsg, payload_manager::{
+    DirectMempoolPayloadManager, QuorumStorePayloadManager,
+    TPayloadManager,
+}, quorum_store::{
+    batch_coordinator::{BatchCoordinator, BatchCoordinatorCommand},
+    batch_generator::{BackPressure, BatchGenerator, BatchGeneratorCommand},
+    batch_requester::BatchRequester,
+    batch_store::{BatchReader, BatchReaderImpl, BatchStore},
+    counters,
+    direct_mempool_quorum_store::DirectMempoolQuorumStore,
+    network_listener::NetworkListener,
+    proof_coordinator::{ProofCoordinator, ProofCoordinatorCommand},
+    proof_manager::{ProofManager, ProofManagerCommand},
+    quorum_store_coordinator::{CoordinatorCommand, QuorumStoreCoordinator},
+    types::{Batch, BatchResponse},
+}, round_manager::VerifiedEvent, DbReader};
 use aptos_channels::{aptos_channel, message_queues::QueueStyle};
 use aptos_config::config::{BatchTransactionFilterConfig, QuorumStoreConfig};
 use aptos_consensus_types::{
@@ -33,7 +25,6 @@ use aptos_consensus_types::{
 };
 use aptos_crypto::bls12381::PrivateKey;
 use aptos_logger::prelude::*;
-use aptos_storage_interface::DbReader;
 use aptos_types::{
     account_address::AccountAddress, validator_signer::ValidatorSigner,
     validator_verifier::ValidatorVerifier,

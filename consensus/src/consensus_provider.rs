@@ -2,21 +2,12 @@
 // Parts of the project are originally copyright © Meta Platforms, Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::{
-    counters,
-    epoch_manager::EpochManager,
-    network::NetworkTask,
-    network_interface::{ConsensusMsg, ConsensusNetworkClient},
-    persistent_liveness_storage::StorageWriteProxy,
-    quorum_store::quorum_store_db::QuorumStoreDB,
-    util::time_service::ClockTimeService,
-};
+use crate::{counters, epoch_manager::EpochManager, network::NetworkTask, network_interface::{ConsensusMsg, ConsensusNetworkClient}, persistent_liveness_storage::StorageWriteProxy, quorum_store::quorum_store_db::QuorumStoreDB, util::time_service::ClockTimeService, DbReader};
 use aptos_bounded_executor::BoundedExecutor;
 use aptos_config::config::NodeConfig;
 use aptos_consensus_notifications::ConsensusNotificationSender;
 use aptos_logger::prelude::*;
 use aptos_network::application::interface::{NetworkClient, NetworkServiceEvents};
-use aptos_storage_interface::DbReaderWriter;
 use aptos_validator_transaction_pool::VTxnPoolState;
 use futures::channel::mpsc;
 use std::sync::Arc;
@@ -33,11 +24,11 @@ pub fn start_consensus(
     network_service_events: NetworkServiceEvents<ConsensusMsg>,
     _state_sync_notifier: Arc<dyn ConsensusNotificationSender>,
     consensus_to_mempool_sender: mpsc::Sender<QuorumStoreRequest>,
-    aptos_db: DbReaderWriter,
+    aptos_db: Arc<dyn DbReader>,
     vtxn_pool: VTxnPoolState,
 ) -> (Runtime, Arc<StorageWriteProxy>, Arc<QuorumStoreDB>) {
     let runtime = aptos_runtimes::spawn_named_runtime("consensus".into(), None);
-    let storage = Arc::new(StorageWriteProxy::new(node_config, aptos_db.reader.clone()));
+    let storage = Arc::new(StorageWriteProxy::new(node_config, aptos_db.clone()));
     let quorum_store_db = Arc::new(QuorumStoreDB::new(node_config.storage.dir()));
 
     // let txn_notifier = Arc::new(MempoolNotifier::new(

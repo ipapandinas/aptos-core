@@ -1,14 +1,9 @@
 // Copyright (c) Aptos Foundation
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::{
-    metrics::{APTOS_SCHEMADB_DELETES_SAMPLED, APTOS_SCHEMADB_PUT_BYTES_SAMPLED, TIMER},
-    schema::{KeyCodec, Schema, ValueCodec},
-    ColumnFamilyName, DB,
-};
+use crate::{metrics::{APTOS_SCHEMADB_DELETES_SAMPLED, APTOS_SCHEMADB_PUT_BYTES_SAMPLED, TIMER}, schema::{KeyCodec, Schema, ValueCodec}, ColumnFamilyName, DbResult, DB};
 use aptos_drop_helper::DropHelper;
 use aptos_metrics_core::TimerHelper;
-use aptos_storage_interface::Result as DbResult;
 use std::{
     collections::HashMap,
     fmt::{Debug, Formatter},

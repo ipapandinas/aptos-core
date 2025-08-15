@@ -30,7 +30,6 @@ use crate::{
 };
 use anyhow::format_err;
 use aptos_logger::prelude::*;
-use aptos_storage_interface::{AptosDbError, Result as DbResult};
 use batch::{IntoRawBatch, NativeBatch, WriteBatch};
 use iterator::{ScanDirection, SchemaIterator};
 /// Type alias to `rocksdb::ReadOptions`. See [`rocksdb doc`](https://github.com/pingcap/rust-rocksdb/blob/master/src/rocksdb_options.rs)
@@ -40,6 +39,48 @@ pub use rocksdb::{
 };
 use rocksdb::{ErrorKind, WriteOptions};
 use std::{collections::HashSet, fmt::Debug, iter::Iterator, path::Path};
+
+pub type DbResult<T, E = AptosDbError> = std::result::Result<T, E>;
+
+/// This enum defines errors commonly used among `AptosDB` APIs.
+#[derive(Clone, Debug, thiserror::Error)]
+pub enum AptosDbError {
+    /// Other non-classified error.
+    #[error("AptosDB Other Error: {0}")]
+    Other(String),
+    /// A requested item is not found.
+    #[error("{0} not found.")]
+    NotFound(String),
+    /// Requested too many items.
+    #[error("Too many items requested: at least {0} requested, max is {1}")]
+    TooManyRequested(u64, u64),
+    #[error("Missing state root node at version {0}, probably pruned.")]
+    MissingRootError(u64),
+    #[error("AptosDB RocksDb Error: {0}")]
+    RocksDbIncompleteResult(String),
+    #[error("AptosDB RocksDB Error: {0}")]
+    OtherRocksDbError(String),
+    #[error("AptosDB bcs Error: {0}")]
+    BcsError(String),
+    #[error("AptosDB IO Error: {0}")]
+    IoError(String),
+    #[error("AptosDB Recv Error: {0}")]
+    RecvError(String),
+    #[error("AptosDB ParseInt Error: {0}")]
+    ParseIntError(String),
+}
+
+impl From<anyhow::Error> for AptosDbError {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Other(format!("{}", error))
+    }
+}
+
+impl From<std::io::Error> for AptosDbError {
+    fn from(error: std::io::Error) -> Self {
+        Self::IoError(format!("{}", error))
+    }
+}
 
 pub type ColumnFamilyName = &'static str;
 
@@ -323,7 +364,7 @@ impl DB {
             .property_int_value_cf(self.get_cf_handle(cf_name)?, property_name)
             .into_db_res()?
             .ok_or_else(|| {
-                aptos_storage_interface::AptosDbError::Other(
+                AptosDbError::Other(
                     format!(
                         "Unable to get property \"{}\" of  column family \"{}\".",
                         property_name, cf_name,

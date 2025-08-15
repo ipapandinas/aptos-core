@@ -4,6 +4,7 @@
 
 use thiserror::Error;
 use aptos_consensus_types::common::ExecutorError;
+use aptos_schemadb::AptosDbError;
 
 #[derive(Debug, Error)]
 #[error(transparent)]
@@ -12,8 +13,8 @@ pub struct DbError {
     inner: anyhow::Error,
 }
 
-impl From<aptos_storage_interface::AptosDbError> for DbError {
-    fn from(e: aptos_storage_interface::AptosDbError) -> Self {
+impl From<AptosDbError> for DbError {
+    fn from(e: AptosDbError) -> Self {
         DbError { inner: e.into() }
     }
 }

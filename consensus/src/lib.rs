@@ -41,7 +41,11 @@ pub mod counters;
 pub mod network_interface;
 mod payload_manager;
 
+use aptos_crypto::HashValue;
 use aptos_metrics_core::IntGauge;
+use aptos_schemadb::{AptosDbError, DbResult};
+use aptos_types::{epoch_change::EpochChangeProof, ledger_info::LedgerInfoWithSignatures, proof::TransactionAccumulatorSummary, state_proof::StateProof, transaction::Version};
+use aptos_types::contract_event::EventWithVersion;
 pub use consensusdb::create_checkpoint;
 /// Required by the smoke tests
 pub use consensusdb::CONSENSUS_DB_NAME;
@@ -75,4 +79,42 @@ macro_rules! monitor {
         let _guard = IntGaugeGuard::new(OP_COUNTERS.gauge(concat!($name, "_running")));
         $fn
     }};
+}
+
+pub trait DbReader: Send + Sync {
+    fn get_latest_ledger_info_version(&self) -> DbResult<Version> {
+        self.get_latest_ledger_info()
+            .map(|li| li.ledger_info().version())
+    }
+
+    /// Gets the transaction accumulator root hash at specified version.
+    /// Caller must guarantee the version is not greater than the latest version.
+    fn get_accumulator_root_hash(&self, _version: Version) -> DbResult<HashValue>;
+
+    /// See `AptosDB::get_latest_block_events`.
+    fn get_latest_block_events(&self, num_events: usize) -> DbResult<Vec<EventWithVersion>>;
+
+    /// Returns proof of new state relative to version known to client
+    fn get_state_proof(&self, known_version: u64) -> DbResult<StateProof>;
+
+    fn get_accumulator_summary(
+        &self,
+        ledger_version: Version,
+    ) -> DbResult<TransactionAccumulatorSummary>;
+
+    fn get_epoch_ending_ledger_infos(
+        &self,
+        start_epoch: u64,
+        end_epoch: u64,
+    ) -> DbResult<EpochChangeProof>;
+
+    /// Returns the latest ledger info, if any.
+    fn get_latest_ledger_info_option(&self) -> DbResult<Option<LedgerInfoWithSignatures>>;
+
+    /// Returns the latest ledger info.
+    fn get_latest_ledger_info(&self) -> DbResult<LedgerInfoWithSignatures> {
+        self.get_latest_ledger_info_option().and_then(|opt| {
+            opt.ok_or_else(|| AptosDbError::Other("Latest LedgerInfo not found.".to_string()))
+        })
+    }
 }
